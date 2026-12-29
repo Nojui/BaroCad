@@ -1,0 +1,35 @@
+name: Build unsigned Android bundle
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare Android tools
+        shell: bash
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          curl --fail --silent --show-error --location -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar
+          echo "378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+      - name: Build from this revision
+        shell: bash
+        run: |
+          export SDK="$ANDROID_HOME" BUNDLETOOL="$RUNNER_TEMP/bundletool.jar"
+          if [[ "$GITHUB_REPOSITORY" == "Nojui/BaroCad" ]]; then export SOURCE_COMMIT="$GITHUB_SHA"; fi
+          bash tools/build.sh
+          git archive --format=zip -o out/BaroCad-source.zip HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BaroCad-unsigned
+          path: |
+            out/BaroCad.aab
+            out/BaroCad-source.zip

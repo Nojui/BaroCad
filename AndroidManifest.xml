@@ -1,0 +1,31 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.barocad.viewer" android:versionCode="5" android:versionName="2.1.0">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
+    <application android:allowBackup="false" android:label="바로도면" android:icon="@drawable/mark"
+        android:largeHeap="true" android:theme="@style/Theme" android:extractNativeLibs="true"
+        android:enableOnBackInvokedCallback="false" android:usesCleartextTraffic="false">
+        <activity android:name="kr.field.viewer.Main" android:exported="true" android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:mimeType="image/vnd.dwg"/>
+                <data android:mimeType="image/x-dwg"/>
+                <data android:mimeType="image/vnd.dxf"/>
+                <data android:mimeType="image/x-dxf"/>
+                <data android:mimeType="application/acad"/>
+                <data android:mimeType="application/dwg"/>
+                <data android:mimeType="application/x-dwg"/>
+                <data android:mimeType="application/x-acad"/>
+                <data android:mimeType="application/dxf"/>
+                <data android:mimeType="application/x-dxf"/>
+            </intent-filter>
+        </activity>
+        <service android:name="kr.field.viewer.Decoder" android:process=":reader" android:isolatedProcess="true" android:exported="false"/>
+    </application>
+</manifest>
