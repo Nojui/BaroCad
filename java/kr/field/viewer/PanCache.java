@@ -21,7 +21,7 @@ final class PanCache {
     private final Board owner;
     private final Cad model;
     private final Cad.Box bounds;
-    private final boolean light,thick;
+    private final boolean light,thick,legacyColors;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService pool;
     private final ThreadLocal<Plotter> brushes;
@@ -152,7 +152,7 @@ final class PanCache {
 
     PanCache(Board owner,Cad doc,Cad.Box bounds,Typeface face,float density,
              boolean light,boolean thick,double fit){
-        this.owner=owner;model=doc;this.bounds=bounds;this.light=light;this.thick=thick;
+        this.owner=owner;legacyColors=owner.legacyColors;model=doc;this.bounds=bounds;this.light=light;this.thick=thick;
         long heap=Runtime.getRuntime().maxMemory();
         long budget=min(72*MIB,max(20*MIB,heap/7));
         double w=max(1e-8,bounds.w()),h=max(1e-8,bounds.h());
@@ -162,7 +162,7 @@ final class PanCache {
         whole=new Page(0,0,sw,sh,(bounds.l+bounds.r)*.5,(bounds.b+bounds.t)*.5,z);
         capacity=(int)max(8,(budget-4L*sw*sh)/COST);
         brushes=new ThreadLocal<Plotter>(){
-            @Override protected Plotter initialValue(){return new Plotter(face,density);}
+            @Override protected Plotter initialValue(){return new Plotter(face,density,legacyColors);}
         };
         pool=Executors.newFixedThreadPool(THREADS,r->{
             Thread th=new Thread(r,"BaroRaster");th.setDaemon(true);
@@ -222,7 +222,7 @@ final class PanCache {
 
     // UI frames only composite ready bitmaps. Pending work is always asynchronous.
     boolean draw(Canvas c,double cx,double cy,double zoom,int w,int h,boolean pinching){
-        c.drawColor(Plotter.background(light));
+        c.drawColor(Plotter.background(light,legacyColors));
         boolean atOverview=abs(zoom/whole.z-1)<1e-7;
         if(!pinching){
             if(atOverview){

@@ -15,25 +15,46 @@ final class Exchange {
     Export pending;
     Sources.Link chosen;
     Exchange(Main app){a=app;}
+    private ListAdapter pathRows(String[] labels){
+        return new ArrayAdapter<String>(a,android.R.layout.simple_list_item_1,labels){
+            @Override public View getView(int i,View recycled,ViewGroup group){
+                TextView row=(TextView)super.getView(i,recycled,group);
+                row.setSingleLine(false);row.setEllipsize(null);row.setMaxLines(Integer.MAX_VALUE);
+                row.setTextSize(15);a.pad(row,20,13);row.setTextColor(INK);
+                row.setLayoutParams(new AbsListView.LayoutParams(M,W));
+                return row;
+            }
+        };
+    }
     void links(){
         Sources.Sheet sheet=a.sheet;if(sheet==null)return;
         if(sheet.links.isEmpty()){a.toast("이 모형에 외부참조가 없어요.");return;}
         String[] labels=new String[sheet.links.size()];
         for(int i=0;i<labels.length;i++){
             Sources.Link link=sheet.links.get(i);
-            String file=link.expected.replace('\\','/');
-            labels[i]=(link.ok?"✓  ":"!   ")+link.title+"   ·   "+file.substring(file.lastIndexOf('/')+1)+"\n"+link.detail;
+            labels[i]=(link.ok?"✓  ":"!   ")+link.title+"   ·   "+Sources.leaf(link.expected)+"\n"+link.detail;
         }
-        new AlertDialog.Builder(a).setTitle("외부참조  "+labels.length).setItems(labels,(d,k)->{
+        new AlertDialog.Builder(a).setTitle("외부참조  "+labels.length).setAdapter(pathRows(labels),(d,k)->{
             Sources.Link link=sheet.links.get(k);
             AlertDialog.Builder option=new AlertDialog.Builder(a).setTitle(link.title)
-                .setMessage("저장된 경로\n"+link.expected+"\n\n"+link.detail+"\n\n다른 파일을 연결하면 현재 도면을 다시 열어요. 원본 파일은 바뀌지 않아요.")
                 .setNegativeButton("취소",null).setPositiveButton("파일 지정",(v,i)->{
                     chosen=link;
                     Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
                     pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
                     try{a.startActivityForResult(pick,ATTACH);}catch(Exception ex){a.toast("파일 선택기를 열 수 없어요.");}
                 });
+            if(link.choices.isEmpty()){
+                option.setMessage((link.ok?"현재 연결\n":"연결 상태\n")+link.detail+
+                    "\n\n도면에 저장된 경로 (확인용)\n"+link.expected+
+                    "\n\n파일을 지정하면 이 도면을 다시 열어요. 원본 파일은 바뀌지 않아요.");
+            }else{
+                String[] paths=new String[link.choices.size()];
+                for(int j=0;j<paths.length;j++)paths[j]=link.choiceRoot+link.choices.get(j).path;
+                option.setTitle("연결할 파일 선택 · "+link.title)
+                    .setAdapter(pathRows(paths),(q,j)->{
+                        if(a.sheet==sheet){chosen=link;attach(link.choices.get(j).uri);}
+                    });
+            }
             if(a.getSharedPreferences("refs",0).contains(link.key))option.setNeutralButton("자동 찾기 복원",(q,w)->{
                 SharedPreferences pref=a.getSharedPreferences("refs",0);String old=pref.getString(link.key,null);
                 pref.edit().remove(link.key).apply();a.shelf.releaseIfUnused(old);a.reload();

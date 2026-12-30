@@ -69,7 +69,7 @@ final class Export {
     final class Writer{
         final Counter dst;
         final long[] starts=new long[12];
-        final Plotter palette=new Plotter(face,1);
+        final Plotter palette=new Plotter(face,1,true);
         final double z=min((paperW-48)/spanX,(paperH-48)/spanY);
         final byte[] map;
         final BitSet used=new BitSet(65536);

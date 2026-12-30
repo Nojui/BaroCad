@@ -89,7 +89,7 @@ final class Revision {
         box.addView(a.single("도면 비교  ·  모형",19,INK,true),a.lp(M,38));
         box.addView(a.single("이전   "+old,14,DEL,true),a.lp(M,26));
         box.addView(a.single("현재   "+now,14,ADD,true),a.lp(M,26));
-        Board b=new Board(a,a.face);b.accelerated=false;b.show(result);box.addView(b,a.flex(M,0));
+        Board b=new Board(a,a.face);b.legacyColors=true;b.accelerated=false;b.show(result);box.addView(b,a.flex(M,0));
         LinearLayout opts=a.row();box.addView(opts,a.lp(M,54));
         for(Cad.Layer layer:new Cad.Layer[]{add,del,same}){
             int color=layer==add?ADD:layer==del?DEL:INK;

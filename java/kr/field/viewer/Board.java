@@ -35,7 +35,7 @@ final class Board extends View {
     }
     Cad.Item selection;
     double cx,cy,zoom=1,home=1;
-    boolean light,stroke,accelerated=true;
+    boolean light,stroke,legacyColors,accelerated=true;
     Runnable zoomChanged;
 
     Board(Context context,Typeface face){
@@ -160,7 +160,7 @@ final class Board extends View {
         overlay.setColor(0xffffaa34);canvas.drawRect(x,y,r,b,overlay);
     }
     @Override protected void onDraw(Canvas canvas){
-        if(doc==null||empty()){canvas.drawColor(Plotter.background(light));return;}
+        if(doc==null||empty()){canvas.drawColor(Plotter.background(light,legacyColors));return;}
         if(pending)fit();
         final int w=getWidth(),h=getHeight();
         // Tiny drawings are cheaper to plot directly; dense sheets use cached pixels.
@@ -177,7 +177,7 @@ final class Board extends View {
                 canvas.drawText("도면 표시 중",w*.5f,28*density,label);
             }
         }else{
-            if(direct==null)direct=new Plotter(face,density);
+            if(direct==null)direct=new Plotter(face,density,legacyColors);
             direct.paint(canvas,doc,w,h,cx,cy,zoom,light,stroke,drag);
         }
         accent(canvas,w,h);

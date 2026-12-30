@@ -191,17 +191,13 @@ public final class Main extends Activity {
         loading=worker.submit(()->{
             try{
                 String label=dwgDemo?"예제 · 전등설비 평면도.dwg":display(uri);
-                Sources.Directory scope=null;
-                if(uri!=null){
-                    String assigned=getSharedPreferences("refdirs",0).getString(Sources.key(Sources.identity(uri)),null);
-                    Uri tree=assigned==null?Sources.tree(uri):Uri.parse(assigned);
-                    if(active!=null&&(tree!=null?tree.equals(active.tree):active.locations.containsKey(Sources.identity(uri))))scope=active;
-                    else if(assigned!=null)try{scope=Sources.Directory.scan(this,tree);}catch(Exception ignored){}
-                }
+                // Refresh on open and reload. A folder may have moved since the picker ran.
+                Uri hint=uri!=null&&Sources.tree(uri)==null&&active!=null
+                        &&active.locations.containsKey(Sources.identity(uri))?active.tree:null;
                 Context ctx=getApplicationContext();
                 Sources loader=new Sources(ctx,face,s->runOnUiThread(()->{if(ticket==request)status.setText(s);}),
                     (input,output)->Decoder.decode(ctx,input,output));
-                Sources.Sheet opened=loader.open(uri,dwgDemo,scope);
+                Sources.Sheet opened=loader.open(uri,dwgDemo,null,hint);
                 if(!target.isEmpty())opened.doc=opened.model.pages.page(opened.model,target);
                 fonts.apply(opened);
                 if(uri!=null)try{catalog.draw(uri,opened.model.items.isEmpty()?opened.doc:opened.model);}catch(Exception ignored){}
@@ -270,6 +266,7 @@ public final class Main extends Activity {
         LinearLayout strip=row();root.addView(strip,lp(M,54));
         FrameLayout pane=new FrameLayout(this);root.addView(pane,flex(M,0));
         board=new Board(this,face);board.accelerated=getPreferences(0).getBoolean("accelerated",true);pane.addView(board,new FrameLayout.LayoutParams(M,M));
+        board.legacyColors=getPreferences(0).getBoolean("legacyColors",false);
         board.light=getPreferences(0).getBoolean("light",false);board.stroke=getPreferences(0).getBoolean("thick",false);
         scale=txt("1.0×",12,INK,true);pad(scale,11,5);scale.setGravity(Gravity.CENTER);scale.setMinWidth(dp(60));
         scale.setBackground(round(0xcb14283c,14));
@@ -291,13 +288,16 @@ public final class Main extends Activity {
         if(sheet.incomplete()){
             if(scene.items.isEmpty())exchange.links();else toast("외부참조 누락 · 더보기에서 연결할 수 있어요.");
         }else if(board.empty())toast("보이는 레이어가 없어요. 레이어에서 켜 주세요.");
-        else if(!sheet.links.isEmpty())toast("외부참조 "+sheet.links.size()+"개 연결");
+        else if(!sheet.links.isEmpty()){
+            for(Sources.Link link:sheet.links)if(link.recovered){toast("직접 지정한 파일 누락 · 자동으로 다시 연결했어요. 외부참조에서 확인하세요.");return;}
+            toast("외부참조 "+sheet.links.size()+"개 연결");
+        }
     }
     void more(){
         hideSearch();
         String[] actions={"PDF 내보내기","측정·손글씨 기록   "+board.notes.saved.size(),
             "외부참조   "+sheet.links.size()+(sheet.incomplete()?"   ·   누락 확인":""),
-            board.light?"어두운 배경":"밝은 배경","측정 단위   ·   "+Notes.unitLabel(board.notes.factor),"도면 정보 및 표시 설정","신·구 도면 비교","글꼴 관리","모형과 배치","책갈피","원본 다시 읽기"};
+            board.light?"어두운 배경":"밝은 배경","측정 단위   ·   "+Notes.unitLabel(board.notes.factor),"도면 정보 및 표시 설정","신·구 도면 비교","글꼴 관리","모형과 배치","책갈피","원본 다시 읽기","도면 색상   ·   "+(board.legacyColors?"기존 색상":"CAD 기본색")};
         new AlertDialog.Builder(this).setTitle("더보기").setItems(actions,(d,i)->{
             switch(i){
                 case 0:exchange.pdf();break;
@@ -311,8 +311,19 @@ public final class Main extends Activity {
                 case 8:desk.pages();break;
                 case 9:desk.pins();break;
                 case 10:reload();break;
+                case 11:colors();break;
             }
         }).setNegativeButton("닫기",null).show();
+    }
+    void colors(){
+        new AlertDialog.Builder(this).setTitle("도면 색상")
+            .setSingleChoiceItems(new String[]{"CAD 기본색 · ACI와 원본 RGB","기존 색상 · 가독성 보정"},board.legacyColors?1:0,(d,i)->{
+                d.dismiss();
+                if(board==null||board.legacyColors==(i==1))return;
+                board.legacyColors=i==1;
+                getPreferences(0).edit().putBoolean("legacyColors",board.legacyColors).apply();
+                board.refresh(false);
+            }).setNegativeButton("닫기",null).show();
     }
     void keyboard(boolean on){
         InputMethodManager im=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);

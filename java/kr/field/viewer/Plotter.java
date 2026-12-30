@@ -12,7 +12,32 @@ final class Plotter {
         0xffedf5ff,0xffff6264,0xffffdd54,0xff68ea98,0xff42daee,
         0xff719bff,0xffff84ea,0xffedf5ff,0xff7c94ac,0xffb4bdce
     };
-    private final int[] palette=new int[256];
+    private final boolean legacy;
+    private final int[] palette;
+    private static final int[] CAD=aci();
+
+    // ACI on a dark model background. Build the 24 hue groups using integer
+    // channels, rather than platform-dependent HSV rounding. 0 = ByBlock fallback.
+    private static int[] aci(){
+        int[] colors=new int[256];
+        int[] primary={0xffffff,0xff0000,0xffff00,0x00ff00,0x00ffff,0x0000ff,
+                       0xff00ff,0xffffff,0x808080,0xc0c0c0};
+        int[] levels={255,165,127,76,38};
+        int[] gray={0,101,102,153,204,255};
+        for(int i=0;i<10;i++)colors[i]=0xff000000|primary[i];
+        for(int i=10;i<250;i++){
+            int h=i/10-1,v=levels[(i%10)/2];
+            boolean tint=(i&1)==1;
+            colors[i]=Color.rgb(channel(h,v,tint),channel((h+16)%24,v,tint),channel((h+8)%24,v,tint));
+        }
+        for(int i=0;i<gray.length;i++)colors[250+i]=Color.rgb(gray[i],gray[i],gray[i]);
+        return colors;
+    }
+    private static int channel(int h,int v,boolean tint){
+        int part=min(4,max(0,abs(h-12)-4));
+        int n=tint?4+part:2*part;
+        return (v*n+(v==165&&n>=6?4:0))/8;
+    }
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint font=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private final Path path=new Path();
@@ -51,19 +76,28 @@ final class Plotter {
             return w;
         });
     }
-    Plotter(Typeface face,float density){
+    Plotter(Typeface face,float density){this(face,density,false);}
+    Plotter(Typeface face,float density,boolean useLegacy){
+        legacy=useLegacy;palette=legacy?new int[256]:CAD;
         this.density=density;this.baseFace=face;
         font.setTypeface(face);font.setTextSize(64);
         p.setStrokeCap(Paint.Cap.ROUND);
-        for(int i=0;i<256;i++){
+        if(legacy)for(int i=0;i<256;i++){
             if(i<10)palette[i]=PRIMARY[i];
             else if(i>=250){int shade=(i-250)*28+92;palette[i]=Color.rgb(shade,shade,shade);}
             else palette[i]=Color.HSVToColor(new float[]{(i/10-1)*15,i%2==0?.76f:.36f,1f-((i%10)/2)*.11f});
         }
     }
-    static int background(boolean light){return light?0xfff9fbff:0xff080f19;}
+    static int background(boolean light){return background(light,false);}
+    static int background(boolean light,boolean legacy){
+        return legacy?(light?0xfff9fbff:0xff080f19):(light?Color.WHITE:0xff212830);
+    }
     int pdfInk(int color){light=true;return ink(color);}
-    private int ink(int color){
+    int ink(int color){
+        if(!legacy){
+            if(color==7||color==0)return light?Color.BLACK:Color.WHITE;
+            return color<0?color:palette[color&255];
+        }
         int raw=color<0?color:palette[color&255];
         if(!light)return Color.red(raw)+Color.green(raw)+Color.blue(raw)<100?PRIMARY[7]:raw;
         if(color==7||color==0||raw==Color.WHITE)return 0xff132331;
@@ -84,7 +118,7 @@ final class Plotter {
     void paint(Canvas canvas,Cad doc,int w,int h,double cx,double cy,double zoom,
                boolean light,boolean thick,boolean simplify){
         this.light=light;
-        if(!print)canvas.drawColor(background(light));
+        if(!print)canvas.drawColor(background(light,legacy));
         final double hw=.5*w,hh=.5*h;
         final float weight=max(1,density*(thick?1.15f:.62f));
         // Extra margin keeps caps and glyphs continuous between adjacent regions.

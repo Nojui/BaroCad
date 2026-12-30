@@ -45,18 +45,13 @@ final class Sources {
     static String norm(String s){
         return Normalizer.normalize(s.replace('\\','/'),Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
     }
-    static String relative(String parent,String path){
-        String p=norm(path);
-        if(p.contains(":")||p.startsWith("/"))return "";
-        ArrayList<String> a=new ArrayList<>();
-        String dir=parent.substring(0,parent.lastIndexOf('/')+1);
-        for(String s:norm(dir+p).split("/")){
-            if(s.length()==0||s.equals("."))continue;
-            if(s.equals("..")){if(a.isEmpty())return "";a.remove(a.size()-1);}
-            else a.add(s);
-        }
-        return String.join("/",a);
+    // A stored Windows path is descriptive only. Never use it as an Android path.
+    static String leaf(String path){
+        String p=path.trim().replace('\\','/').replace('₩','/').replace('￦','/');
+        if(p.length()>=2&&p.startsWith("\"")&&p.endsWith("\""))p=p.substring(1,p.length()-1);
+        return p.substring(Math.max(p.lastIndexOf('/'),p.lastIndexOf(':'))+1).trim();
     }
+    static String dir(String path){return path.substring(0,path.lastIndexOf('/')+1);}
     static boolean cadName(String name){
         String n=norm(name);return n.endsWith(".dwg")||n.endsWith(".dxf");
     }
@@ -69,26 +64,21 @@ final class Sources {
         boolean partial;
         Directory(Uri u,String text){tree=u;name=text;}
         void add(Entry e){entries.add(e);locations.put(identity(e.uri),e);}
-        Entry locate(Uri parent,String expected,String block)throws IOException{
-            Entry here=locations.get(identity(parent));
-            String from=here==null?"":here.path;
-            String p=norm(expected.trim());
-            if(p.isEmpty())p=norm(block);
-            String file=p.substring(p.lastIndexOf('/')+1);
-            String hint=relative(from,p),near=relative(from,file);
-            int best=0;Entry match=null;boolean ambiguous=false;
+        // Compare folder prefixes exactly (two case-sensitive folders may coexist).
+        // Match only the leaf case-insensitively. Never break equal-depth ties by scan order.
+        List<Entry> nearest(String base,String file,String skip)throws InterruptedIOException{
+            int best=Integer.MAX_VALUE;
+            ArrayList<Entry> found=new ArrayList<>();
             for(Entry e:entries){
-                String path=norm(e.path),n=norm(e.name);
-                int score=path.equals(hint)?6:path.equals(near)?5:n.equals(file)?4:0;
-                if(!cadName(file)){
-                    String stem=n.substring(0,n.length()-4);
-                    if(stem.equals(file))score=path.startsWith(from.substring(0,from.lastIndexOf('/')+1))?3:2;
-                }
-                if(score>best){match=e;best=score;ambiguous=false;}
-                else if(score>0&&score==best)ambiguous=true;
+                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                if(!e.path.startsWith(base)||!norm(e.name).equals(file))continue;
+                int depth=0;
+                for(int i=base.length();i<e.path.length();i++)if(e.path.charAt(i)=='/')depth++;
+                if(depth>best||e.uri.toString().equals(skip))continue;
+                if(depth<best){found.clear();best=depth;}
+                found.add(e);
             }
-            if(ambiguous)throw new IOException("동일한 파일명 여러 개 · 직접 지정");
-            return match;
+            return found;
         }
         static Directory scan(Context ctx,Uri tree)throws IOException{
             ContentResolver cr=ctx.getContentResolver();
@@ -140,7 +130,9 @@ final class Sources {
     static final class Link {
         final String key,title,expected;
         String detail="파일 지정 필요";
-        boolean ok;
+        boolean ok,recovered;
+        List<Entry> choices=Collections.emptyList();
+        String choiceRoot="";
         Link(String k,String title,String path){key=k;this.title=title;expected=path;}
     }
     static final class Sheet {
@@ -149,7 +141,7 @@ final class Sources {
         Cad doc,model;
         String label;
         String localId(){return doc.pageName.isEmpty()?id:id+"_"+key(doc.pageName);}
-        Directory folder;
+        Directory folder,extra;
         Uri uri;
         boolean dwgDemo;
         boolean incomplete(){
@@ -172,28 +164,113 @@ final class Sources {
         this.converter=convert;this.mappings=ctx.getSharedPreferences("refs",0);
     }
     Sheet open(Uri uri,boolean demo,Directory folder)throws Exception{
+        return open(uri,demo,folder,null);
+    }
+    Sheet open(Uri uri,boolean demo,Directory folder,Uri hint)throws Exception{
         sheet.uri=uri;sheet.dwgDemo=demo;sheet.folder=folder;
         Cad root=read(uri,true);
         if(uri!=null){
             path.add(identity(uri));
-            if(!root.usedRefs().isEmpty()&&sheet.folder==null&&tree(uri)!=null){
-                status.accept("참조 폴더 읽는 중");
-                try{sheet.folder=Directory.scan(ctx,tree(uri));}catch(InterruptedIOException x){throw x;}catch(Exception ignored){}
-            }
+            if(!root.usedRefs().isEmpty())prepareFolders(uri,hint);
             resolve(root,uri,"",0);
         }
         status.accept("화면 구성 중");sheet.model=sheet.doc=Plotter.finish(root,face);
         if(sheet.model.items.isEmpty()&&!sheet.model.pages.layouts.isEmpty())sheet.doc=sheet.model.pages.layouts.values().iterator().next();
         return sheet;
     }
+    private Directory scan(Uri grant)throws InterruptedIOException{
+        if(grant==null)return null;
+        status.accept("참조 폴더 읽는 중");
+        try{return Directory.scan(ctx,grant);}
+        catch(InterruptedIOException x){throw x;}
+        catch(Exception ignored){return null;}
+    }
+    private void prepareFolders(Uri uri,Uri hint)throws InterruptedIOException{
+        String id=identity(uri);
+        String assigned=ctx.getSharedPreferences("refdirs",0).getString(key(id),null);
+        Uri extra=assigned==null?null:tree(Uri.parse(assigned));
+        Uri own=tree(uri);
+        if(own==null)own=hint;
+        // A single-document picker may return the very same document without its tree.
+        // The ID prefix is only a hint. Confirm membership from the provider's listing.
+        if(own==null&&sheet.folder==null){
+            int length=0;
+            for(String raw:ctx.getSharedPreferences("trees",0).getAll().keySet()){
+                Uri t=tree(Uri.parse(raw));
+                if(t==null)continue;
+                String prefix=t.getAuthority()+"/"+DocumentsContract.getTreeDocumentId(t)+"/";
+                if(prefix.length()>length&&id.startsWith(prefix)){own=t;length=prefix.length();}
+            }
+        }
+        if(sheet.folder==null)sheet.folder=scan(own);
+        if(extra!=null&&(sheet.folder==null||!extra.equals(sheet.folder.tree))){
+            Directory selected=scan(extra);
+            if(selected!=null&&selected.locations.containsKey(id)){
+                if(sheet.folder==null||!sheet.folder.locations.containsKey(id))sheet.folder=selected;
+            }else sheet.extra=selected;
+        }
+    }
+    private List<Entry> candidates(Directory scope,Uri owner,String file,String skip,Link link)
+            throws InterruptedIOException{
+        if(scope==null)return Collections.emptyList();
+        Entry root=scope.locations.get(identity(sheet.uri));
+        if(root==null&&scope!=sheet.extra)return Collections.emptyList();
+        String base=root==null?"":dir(root.path);
+        Entry child=scope.locations.get(identity(owner));
+        String local=child==null?base:dir(child.path);
+        link.choiceRoot=scope.name+"/";
+        if(!local.equals(base)&&local.startsWith(base)){
+            List<Entry> nearby=scope.nearest(local,file,skip);
+            if(!nearby.isEmpty())return nearby;
+        }
+        return scope.nearest(base,file,skip);
+    }
+    private Entry lookup(Uri parent,String block,Link link,String skip)throws InterruptedIOException{
+        String file=norm(leaf(link.expected));
+        if(file.isEmpty())file=norm(leaf(block));
+        if(file.isEmpty())return null;
+        if(!file.contains("."))file+=".dwg";
+        if(!cadName(file))return null;
+        boolean secondary=sheet.extra!=null&&sheet.extra.locations.containsKey(identity(parent));
+        List<Entry> list=candidates(secondary?sheet.extra:sheet.folder,parent,file,skip,link);
+        if(list.isEmpty())list=candidates(secondary?sheet.folder:sheet.extra,parent,file,skip,link);
+        if(list.size()==1)return list.get(0);
+        link.choices=list;
+        return null;
+    }
+    private String location(Uri u){
+        for(Directory d:new Directory[]{sheet.folder,sheet.extra}){
+            if(d==null)continue;
+            Entry e=d.locations.get(identity(u));
+            if(e!=null)return d.name+"/"+e.path;
+        }
+        try{
+            String id=DocumentsContract.getDocumentId(u);
+            if(id.contains("/"))return id;
+        }catch(Exception ignored){}
+        try(Cursor c=ctx.getContentResolver().query(u,new String[]{Document.COLUMN_DISPLAY_NAME},null,null,null)){
+            if(c!=null&&c.moveToFirst()&&!c.isNull(0))return u.getAuthority()+"/"+c.getString(0);
+        }catch(Exception ignored){}
+        return u.getAuthority()+" / 직접 지정 파일";
+    }
+    private static final class MissingReference extends IOException{}
+    private InputStream stream(Uri uri,boolean main)throws IOException{
+        if(uri==null)return ctx.getAssets().open(sheet.dwgDemo?"demo.dwg":"demo.dxf");
+        try{
+            InputStream input=ctx.getContentResolver().openInputStream(uri);
+            if(input==null)throw new FileNotFoundException();
+            return input;
+        }catch(FileNotFoundException|SecurityException e){
+            if(main)throw e;
+            throw new MissingReference();
+        }
+    }
     private Cad read(Uri uri,boolean main)throws Exception{
         if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
         File src=File.createTempFile("baro-",".cad",ctx.getCacheDir()),dxf=null;
         try{
             MessageDigest digest=MessageDigest.getInstance("SHA-256");
-            try(InputStream raw=uri==null?ctx.getAssets().open(sheet.dwgDemo?"demo.dwg":"demo.dxf"):
-                    ctx.getContentResolver().openInputStream(uri); FileOutputStream out=new FileOutputStream(src)){
-                if(raw==null)throw new FileNotFoundException();
+            try(InputStream raw=stream(uri,main);FileOutputStream out=new FileOutputStream(src)){
                 byte[] buf=new byte[65536];int n;long size=0;
                 while((n=raw.read(buf))!=-1){
                     if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
@@ -229,25 +306,44 @@ final class Sources {
             if(depth>=6||loaded>=32){link.detail="참조 한도 초과";continue;}
             String explicit=mappings.getString(link.key,null);
             try{
-                Uri target;
-                String label;
-                if(explicit!=null){
-                    target=Uri.parse(explicit);label="직접 연결";
-                }else{
-                    Entry match=sheet.folder==null?null:sheet.folder.locate(parent,expected,name);
-                    if(match==null){link.detail="파일을 찾지 못함";continue;}
-                    target=match.uri;label=match.path;
+                boolean manual=explicit!=null;
+                String missing="";
+                while(true){
+                    Uri target;
+                    if(manual)target=Uri.parse(explicit);
+                    else{
+                        Entry match=lookup(parent,name,link,missing);
+                        if(match==null){
+                            String reason=link.choices.isEmpty()?
+                                (sheet.folder==null&&sheet.extra==null?"참조 폴더 선택 필요":"파일을 찾지 못함"):
+                                "같은 이름 "+link.choices.size()+"개 · 경로 선택 필요";
+                            link.detail=(missing.isEmpty()?"":"직접 연결 끊김 · ")+reason;
+                            break;
+                        }
+                        target=match.uri;
+                    }
+                    if(!"content".equals(target.getScheme()))throw new IOException("읽을 수 없는 경로");
+                    String id=identity(target);
+                    if(!path.add(id)){link.detail="순환 참조";break;}
+                    try{
+                        status.accept("외부참조 읽는 중  ·  "+(loaded+1));
+                        Cad child;
+                        try{child=read(target,false);}
+                        catch(MissingReference lost){
+                            if(!manual)throw lost;
+                            // Keep a user's override for removable volumes. A damaged drawing
+                            // or unsupported format must not be silently replaced by another.
+                            manual=false;missing=target.toString();continue;
+                        }
+                        loaded++;
+                        resolve(child,target,link.title+" | ",depth+1);
+                        if(child.root.a.isEmpty()){link.detail="참조 모형이 비어 있음";break;}
+                        host.attach(name,child);
+                        link.ok=true;link.recovered=!missing.isEmpty();
+                        link.detail=(manual?"직접 연결 · ":link.recovered?"직접 연결 끊김 · 자동 대체 · ":"자동 연결 · ")+location(target);
+                        break;
+                    }finally{path.remove(id);}
                 }
-                if(!"content".equals(target.getScheme()))throw new IOException("읽을 수 없는 경로");
-                if(!path.add(identity(target))){link.detail="순환 참조";continue;}
-                try{
-                    loaded++;status.accept("외부참조 읽는 중  ·  "+loaded);
-                    Cad child=read(target,false);
-                    resolve(child,target,link.title+" | ",depth+1);
-                    if(child.root.a.isEmpty()){link.detail="참조 모형이 비어 있음";continue;}
-                    host.attach(name,child);
-                    link.ok=true;link.detail=label;
-                }finally{path.remove(identity(target));}
             }catch(InterruptedException|InterruptedIOException cancel){throw cancel;}
             catch(Exception x){
                 String message=x.getMessage();

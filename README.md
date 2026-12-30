@@ -2,7 +2,7 @@
 
 한국어 전기 도면을 위한 Android 오프라인 2D 뷰어입니다. Android 9 이상, arm64-v8a를 대상으로 합니다. 도면 파일을 읽기 전용으로 열고 메모와 측정 기록은 앱 내부에 저장합니다. 앱에서 인터넷 권한, 광범위한 저장소 권한 또는 계정을 요청하지 않습니다.
 
-**2.1.0 · versionCode 5**  
+**2.1.1 · versionCode 6**
 개발자 이준호 · [문의](mailto:imdae5813@gmail.com) · [개인정보 처리방침](docs/index.html) · [사용법](assets/Guide.txt) · [GNU GPL v3 이상](LICENSE)
 
 ![전등설비 평면도와 탭을 표시한 앱 화면](docs/plan.png)
@@ -24,6 +24,15 @@
 2. 폴더 추가 후 문자·미리보기에서 전기실 또는 L-04를 찾으세요. 검색어를 비우면 미리보기 목록이 나옵니다.
 3. A에서 모형 ▾ → Detail로 이동한 뒤 책갈피를 저장하고 B를 여세요. 현재 B 탭에서 더보기 → 신·구 도면 비교 → A를 선택하세요.
 4. Lighting.dxf와 Base.dxf를 같은 폴더에 놓고 폴더 추가로 열면 외부참조를 함께 연습할 수 있습니다.
+5. [외부참조 및 색상 견본](tests/Display)으로 경로 우선순위, 동명 파일 선택, 화면 색상을 점검할 수 있습니다.
+
+## 2.1.1 변경 사항
+
+- 도면에 저장된 경로는 경로 확인과 파일명 추출에만 씁니다. 이름과 확장자를 대소문자 구분 없이 비교합니다. 확장자가 없는 이름은 DWG로 봅니다. 같은 폴더에서 시작해 하위 폴더 깊이순으로 찾으며, 같은 깊이의 후보가 여러 개면 사용자가 고릅니다. 다른 프로젝트로 자동 탐색 범위를 넓히지 않습니다.
+- 중첩된 참조는 그 참조를 포함하는 도면의 폴더와 하위 폴더부터 찾습니다. 그다음 주 도면의 폴더와 하위 폴더를 확인합니다. 따로 선택한 보조 폴더도 탐색 대상입니다. Android 문서 제공자가 허용하는 범위만 읽습니다.
+- 직접 연결한 파일은 유지하며, 열기 권한을 잃었거나 파일이 사라진 경우에만 자동 검색을 다시 시도합니다. 저장된 지정을 해제하려면 ‘자동 찾기 복원’을 사용하세요.
+- 화면은 ACI 기본색, 24개 색상군과 명도 단계, 무채색 및 True Color RGB를 반영합니다. ACI 7은 배경에 따라 흑백으로 전환합니다. 참고한 [색상 번호와 모델 공간 RGB 자료](https://cadpilot.com/home/jump-on-c3d/jump-on-c3d/2018/03/22/identity-utility-and-colors-in-civil-3d/)를 기준으로 색상군을 계산합니다. CAD 버전, 화면 설정, 외부참조 페이드와 플롯 스타일 등은 일치하지 않을 수 있습니다. PDF와 비교 화면 색상은 이전과 같습니다.
+- 화면의 가독성 보정은 더보기 → 도면 색상 → 기존 색상으로 선택합니다. 기존 미리보기는 도면을 다시 열 때 갱신합니다.
 
 ## 표시 한계
 
@@ -54,7 +63,7 @@ bash tools/build.sh
 
 서명한 APK를 만든 뒤 bash tests/run.sh를 실행합니다. Python 3, GCC와 테스트 의존성 다운로드를 위한 네트워크가 필요합니다. 테스트는 호스트용 LibreDWG, Android 네이티브 그래픽 기반 Robolectric API 34, 합성 데이터 및 연습 도면을 이용합니다. 기기 자체와 Play 설치 테스트는 별도로 진행하세요.
 
-tools/demo.py, tools/fixtures.py, tools/layouts.py는 가상 DXF 자료를 만드는 선택 도구입니다. ezdxf를 사용합니다. 예제 DWG는 LibreDWG dxf2dwg에서 R2000으로 변환했습니다. tools/fontmap.py는 fontTools로 내장 글꼴의 PDF 매핑 표를 생성합니다. 필수 자료는 이미 소스에 포함되어 있습니다.
+tools/demo.py, tools/fixtures.py, tools/layouts.py, tools/xref_colors.py는 가상 DXF 자료를 만드는 선택 도구입니다. ezdxf를 사용합니다. 예제 DWG는 LibreDWG dxf2dwg에서 R2000으로 변환했습니다. tools/fontmap.py는 fontTools로 내장 글꼴의 PDF 매핑 표를 생성합니다. 필수 자료는 이미 소스에 포함되어 있습니다.
 
 ## 저작권과 배포
 

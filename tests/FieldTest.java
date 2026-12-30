@@ -175,4 +175,153 @@ public class FieldTest {
             assertTrue(new File(full?"whole.pdf":"viewport.pdf").length()>200);
         }
     }
+
+    void stream(Uri u,byte[] bytes){
+        Shadows.shadowOf(a.getContentResolver()).registerInputStreamSupplier(u,()->new ByteArrayInputStream(bytes));
+    }
+    Sources.Directory folder(String stored,String... files)throws Exception{
+        Sources.Directory dir=new Sources.Directory(tree,"현장");
+        dir.add(new Sources.Entry(file("Lighting.dxf"),"A/Lighting.dxf"));
+        byte[] light=Files.readAllBytes(new File("kit/tests/Plans/Lighting.dxf").toPath());
+        stream(file("Lighting.dxf"),new String(light,"UTF-8").replace("./Base.dxf",stored).getBytes("UTF-8"));
+        byte[] bytes=Files.readAllBytes(new File("kit/tests/Plans/Base.dxf").toPath());
+        for(String path:files){
+            Uri u=file(path);dir.add(new Sources.Entry(u,path));stream(u,bytes);
+        }
+        return dir;
+    }
+    Sources.Sheet run(Sources.Directory d)throws Exception{
+        return new Sources(a,a.face,s->{},(i,o)->0).open(file("Lighting.dxf"),false,d);
+    }
+    @Test public void oldPathsHaveNoPriority()throws Exception{
+        String[] names={"B/Base.dxf","A/old/sub/Base.dxf","A/old/Base.dxf","A/Base.dwg","A/BASE.DXF"};
+        for(String stored:new String[]{"old/Base.dxf","../B/Base.dxf","X:\\B\\Base.dxf","\\\\network\\B\\Base.dxf","\"X:₩B₩Base.dxf\""}){
+            Sources.Sheet s=run(folder(stored,names));
+            assertFalse(s.incomplete());assertTrue(s.links.get(0).detail,s.links.get(0).detail.endsWith("현장/A/BASE.DXF"));
+        }
+        Sources.Sheet child=run(folder("old/sub/Base.dxf",Arrays.copyOf(names,4)));
+        assertTrue(child.links.get(0).detail.endsWith("현장/A/old/Base.dxf"));
+        assertTrue(run(folder("../B/Base.dxf","B/Base.dxf","A/Base.dwg")).incomplete());
+        assertTrue(run(folder("Base.dwg","A/Base.dxf")).incomplete());
+        assertTrue(run(folder("Base.dxf","a/Base.dxf")).incomplete());
+        assertFalse(run(folder("X:\\전기\\배선.dxf","A/"+java.text.Normalizer.normalize("배선.DXF",java.text.Normalizer.Form.NFD))).incomplete());
+    }
+    @Test public void equalDepthChoicesAndManualRecovery()throws Exception{
+        Sources.Directory d=folder("./east/Base.dxf","A/east/Base.dxf","A/west/Base.dxf","A/old/east/Base.dxf");
+        Sources.Sheet s=run(d);Sources.Link l=s.links.get(0);
+        assertTrue(s.incomplete());assertEquals(2,l.choices.size());assertEquals(2,s.doc.texts.size());
+        a.sheet=s;a.exchange.links();
+        android.app.AlertDialog list=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(1,list.getListView().getCount());
+        list.getListView().performItemClick(null,0,0);
+        android.app.AlertDialog choices=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(2,choices.getListView().getCount());
+        assertEquals("현장/A/west/Base.dxf",choices.getListView().getItemAtPosition(1));choices.dismiss();
+        SharedPreferences refs=a.getSharedPreferences("refs",0);
+        Uri west=l.choices.get(1).uri;
+        refs.edit().putString(l.key,west.toString()).apply();
+        l=run(d).links.get(0);assertTrue(l.ok);assertTrue(l.detail.contains("직접 연결"));assertTrue(l.detail.endsWith("west/Base.dxf"));
+        Shadows.shadowOf(a.getContentResolver()).registerInputStreamSupplier(west,()->{throw new SecurityException();});
+        l=run(d).links.get(0);assertTrue(l.detail,l.ok&&l.recovered);assertTrue(l.detail.endsWith("east/Base.dxf"));
+        stream(west,new byte[]{1,2,3});l=run(d).links.get(0);
+        assertFalse("Do not substitute a corrupt drawing",l.ok);
+    }
+    @Test public void pickerAndReopen()throws Exception{
+        Uri single=DocumentsContract.buildDocumentUri(AUTH,"root/set/Lighting.dxf");
+        stream(single,Files.readAllBytes(new File("kit/tests/Plans/Lighting.dxf").toPath()));
+        assertTrue(new Sources(a,a.face,x->{},(i,o)->0).open(single,false,null).incomplete());
+        a.shelf.trees.edit().putString(tree.toString(),"현장").apply();
+        assertFalse(new Sources(a,a.face,x->{},(i,o)->0).open(single,false,null).incomplete());
+        assertFalse(run(null).incomplete());
+    }
+    @Test public void nestedLocalAndCycle()throws Exception{
+        Sources.Directory d=folder("Base.dxf","A/set/Base.dxf","A/set/Local.dxf","A/Local.dxf");
+        String drawing=new String(Files.readAllBytes(new File("kit/tests/Plans/Lighting.dxf").toPath()),"UTF-8");
+        stream(file("A/set/Base.dxf"),drawing.replace("./Base.dxf","../Local.dxf").getBytes("UTF-8"));
+        Sources.Sheet s=run(d);
+        assertEquals(2,s.links.size());assertTrue(s.links.get(1).detail.endsWith("A/set/Local.dxf"));
+        stream(file("A/set/Base.dxf"),drawing.replace("./Base.dxf","Lighting.dxf").getBytes("UTF-8"));
+        s=run(d);assertTrue(s.incomplete());assertEquals("순환 참조",s.links.get(1).detail);
+    }
+    @Test public void exactPaletteAndUi()throws Exception{
+        Plotter p=new Plotter(a.face,1);
+        int[] base={Color.WHITE,Color.RED,Color.YELLOW,Color.GREEN,Color.CYAN,Color.BLUE,Color.MAGENTA,
+            Color.WHITE,0xff808080,0xffc0c0c0,Color.RED,0xffff7f7f,0xffa50000};
+        for(int i=0;i<base.length;i++)assertEquals("ACI "+i,base[i],p.ink(i));
+        assertEquals(0xffff7f00,p.ink(30));assertEquals(Color.GREEN,p.ink(90));
+        assertEquals(Color.CYAN,p.ink(130));assertEquals(Color.BLUE,p.ink(170));
+        assertEquals(Color.MAGENTA,p.ink(210));assertEquals(0xff123456,p.ink(0xff123456));
+        assertEquals(0xff010203,p.ink(0xff010203));assertEquals(0xff010203,p.pdfInk(0xff010203));
+        assertEquals(Color.BLACK,p.ink(7));assertEquals(Color.WHITE,p.ink(0xffffffff));
+        assertEquals(0xffff6264,new Plotter(a.face,1,true).ink(1));
+        show(load("dxf"));assertFalse(a.board.legacyColors);
+        for(int wanted:new int[]{1,0}){
+            a.colors();
+            android.app.AlertDialog choice=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            choice.getListView().performItemClick(null,wanted,wanted);
+            assertEquals(wanted==1,a.board.legacyColors);
+            assertEquals(wanted==1,a.getPreferences(0).getBoolean("legacyColors",wanted==0));
+        }
+    }
+    static String swatch(int x,String color){
+        return "0\nSOLID\n8\nC\n"+color+"10\n"+x+"\n20\n0\n11\n"+(x+10)+"\n21\n0\n12\n"+x+"\n22\n10\n13\n"+(x+10)+"\n23\n10\n";
+    }
+    @Test public void colorsReachCanvas()throws Exception{
+        String text="0\nSECTION\n2\nTABLES\n0\nLAYER\n2\nC\n62\n3\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nref\n"+
+            swatch(0,"62\n0\n")+"0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n"+
+            swatch(0,"62\n1\n")+swatch(10,"62\n256\n")+swatch(20,"62\n5\n420\n66051\n")+swatch(30,"62\n7\n")+
+            "0\nINSERT\n2\nref\n62\n4\n10\n40\n20\n0\n0\nENDSEC\n0\nEOF\n";
+        stream(file("Lighting.dxf"),text.getBytes("UTF-8"));
+        Cad d=run(null).doc;assertEquals(5,d.items.size());
+        Bitmap raster=Bitmap.createBitmap(500,100,Bitmap.Config.ARGB_8888);
+        for(boolean light:new boolean[]{false,true}){
+            new Plotter(a.face,1).paint(new Canvas(raster),d,500,100,25,5,10,light,false,false);
+            int[] expected={Color.RED,Color.GREEN,0xff010203,light?Color.BLACK:Color.WHITE,Color.CYAN};
+            for(int i=0;i<5;i++)assertEquals("column "+i,expected[i],raster.getPixel(i*100+50,50));
+        }
+        raster.recycle();
+    }
+
+    @Test public void sampleSheetsAndCachedColors()throws Exception{
+        File root=new File("kit/tests/Display");
+        Sources.Directory dir=new Sources.Directory(tree,"Display");
+        try(java.util.stream.Stream<java.nio.file.Path> files=Files.walk(root.toPath())){
+            for(Iterator<java.nio.file.Path> it=files.iterator();it.hasNext();){
+                java.nio.file.Path f=it.next();
+                String name=root.toPath().relativize(f).toString().replace('\\','/');
+                if(!Sources.cadName(name))continue;
+                Uri u=file(name);dir.add(new Sources.Entry(u,name));stream(u,Files.readAllBytes(f));
+            }
+        }
+        for(int i=1;i<=3;i++){
+            Uri main=file("0"+i+"/Main-"+i+".dxf");
+            Sources.Sheet s=new Sources(a,a.face,v->{},(x,y)->0).open(main,false,dir);
+            assertEquals(1,s.links.size());Sources.Link link=s.links.get(0);
+            if(i<3){
+                assertTrue(link.detail,link.ok);
+                assertTrue(link.detail.endsWith(i==1?"01/Base.dxf":"02/floor/Base.dxf"));
+                String label=i==1?"현재 폴더":"하위 한 단계";
+                assertTrue(s.doc.texts.stream().anyMatch(e->e.text.equals(label)));
+            }else{
+                assertFalse(link.ok);assertEquals(2,link.choices.size());
+            }
+        }
+        Sources.Sheet colors=new Sources(a,a.face,v->{},(x,y)->0).open(file("Colors.dxf"),false,dir);
+        assertTrue(colors.doc.items.size()>255);
+        a.sheet=colors;a.filename="Colors.dxf";a.viewer(colors.doc,new Notes(a,colors.id,colors.doc.units));
+        a.board.accelerated=false;a.board.refresh(false);ScreenTest.snap(a,"colors");
+        Board b=PanTest.prepare(colors.doc);
+        Bitmap bitmap=Bitmap.createBitmap(PanTest.WIDTH,PanTest.HEIGHT,Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(bitmap);
+        try{
+            for(boolean legacy:new boolean[]{false,true,false}){
+                b.legacyColors=legacy;b.refresh(false);b.zoom=8;b.cx=8.5;b.cy=183.5;
+                PanTest.settle(b,c);
+                assertTrue(b.accelerated);
+                assertEquals(legacy?0xffff6264:Color.RED,bitmap.getPixel(PanTest.WIDTH/2,PanTest.HEIGHT/2));
+                b.cx+=22;PanTest.settle(b,c);b.cx-=22;PanTest.settle(b,c);
+                assertEquals(legacy?0xffff6264:Color.RED,bitmap.getPixel(PanTest.WIDTH/2,PanTest.HEIGHT/2));
+            }
+        }finally{b.show(null);bitmap.recycle();}
+    }
 }
