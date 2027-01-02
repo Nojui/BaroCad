@@ -393,7 +393,7 @@ public class FieldTest {
         Sources.Sheet colors=new Sources(a,a.face,v->{},(x,y)->0).open(file("Colors.dxf"),false,dir);
         assertTrue(colors.doc.items.size()>255);
         a.sheet=colors;a.filename="Colors.dxf";a.viewer(colors.doc,new Notes(a,colors.id,colors.doc.units));
-        a.board.accelerated=false;a.board.refresh(false);ScreenTest.snap(a,"colors");
+        a.board.setMode(RenderMode.PRECISE);ScreenTest.snap(a,"colors");
         Board b=PanTest.prepare(colors.doc);
         Bitmap bitmap=Bitmap.createBitmap(PanTest.WIDTH,PanTest.HEIGHT,Bitmap.Config.ARGB_8888);
         Canvas c=new Canvas(bitmap);
@@ -401,7 +401,7 @@ public class FieldTest {
             for(boolean legacy:new boolean[]{false,true,false}){
                 b.legacyColors=legacy;b.refresh(false);b.zoom=8;b.cx=8.5;b.cy=183.5;
                 PanTest.settle(b,c);
-                assertTrue(b.accelerated);
+                assertTrue(b.mode==RenderMode.BALANCED);
                 assertEquals(legacy?0xffff6264:Color.RED,bitmap.getPixel(PanTest.WIDTH/2,PanTest.HEIGHT/2));
                 b.cx+=22;PanTest.settle(b,c);b.cx-=22;PanTest.settle(b,c);
                 assertEquals(legacy?0xffff6264:Color.RED,bitmap.getPixel(PanTest.WIDTH/2,PanTest.HEIGHT/2));

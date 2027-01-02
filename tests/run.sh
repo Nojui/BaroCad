@@ -27,5 +27,5 @@ java -cp trial kr.field.viewer.Probe trial/*.dxf kit/assets/demo.dxf
 java -Xmx256m -cp trial kr.field.viewer.Stress
 CP="kit/out/classes:$(printf "%s:" testdep/libs/*.jar):testdep/android-all-14-robolectric-10818077.jar"
 mkdir -p testdep/bin
-java -m jdk.compiler/com.sun.tools.javac.Main -proc:none -source 8 -target 8 -Xlint:-options -cp "$CP" -d testdep/bin kit/tests/{ScreenTest,PanTest,CacheTest,FieldTest,AboutUiTest,StoreTest,UpgradeTest}.java
-java -Djava.library.path="$PWD/sim" --add-opens=java.base/java.io=ALL-UNNAMED -Xmx2400m -Drobolectric.offline=true -Drobolectric.dependency.dir="$PWD/testdep" -cp "testdep/bin:$CP" org.junit.runner.JUnitCore kr.field.viewer.ScreenTest kr.field.viewer.PanTest kr.field.viewer.CacheTest kr.field.viewer.FieldTest kr.field.viewer.AboutUiTest kr.field.viewer.StoreTest kr.field.viewer.UpgradeTest
+java -m jdk.compiler/com.sun.tools.javac.Main -proc:none -source 8 -target 8 -Xlint:-options -cp "$CP" -d testdep/bin kit/tests/{ScreenTest,PanTest,CacheTest,FieldTest,AboutUiTest,StoreTest,UpgradeTest,RenderModeTest}.java
+java -Djava.library.path="$PWD/sim" --add-opens=java.base/java.io=ALL-UNNAMED -Xmx2400m -Drobolectric.offline=true -Drobolectric.dependency.dir="$PWD/testdep" -cp "testdep/bin:$CP" org.junit.runner.JUnitCore kr.field.viewer.ScreenTest kr.field.viewer.PanTest kr.field.viewer.CacheTest kr.field.viewer.FieldTest kr.field.viewer.AboutUiTest kr.field.viewer.StoreTest kr.field.viewer.UpgradeTest kr.field.viewer.RenderModeTest

@@ -44,7 +44,8 @@ final class Board extends View {
         LayerUi.identify(host,this,worldX(e.getX()),worldY(e.getY()),12*density/zoom);
     }
     double cx,cy,zoom=1,home=1;
-    boolean light,stroke,legacyColors,accelerated=true;
+    boolean light,stroke,legacyColors;
+    RenderMode mode=RenderMode.BALANCED;
     Runnable zoomChanged;
 
     Board(Context context,Typeface face){
@@ -87,10 +88,19 @@ final class Board extends View {
         if(layersChanged&&doc!=null)bounds=doc.extents();
         invalidate();
     }
+    void setMode(RenderMode next){
+        if(mode==next)return;
+        mode=next;
+        if(cache!=null&&mode!=RenderMode.PRECISE){
+            // A speed change does not invalidate exact tiles, the camera, or the current tools.
+            cache.balance(mode==RenderMode.BALANCED);
+            invalidate();
+        }else refresh(false);
+    }
     void cacheFailed(PanCache which){
         if(cache!=which)return;
-        accelerated=false;release();
-        Toast.makeText(getContext(),"기본 표시 방식으로 전환했어요.",Toast.LENGTH_SHORT).show();
+        mode=RenderMode.PRECISE;release();
+        Toast.makeText(getContext(),"이 도면은 정밀 모드로 전환했어요.",Toast.LENGTH_SHORT).show();
         invalidate();
     }
 
@@ -154,8 +164,7 @@ final class Board extends View {
             drag=true;
             cx-=(x-prevX)/zoom;cy+=(y-prevY)/zoom;
             if(dist>5&&prevDist>5){
-                // Keep the current textures under the fingers. Do not queue a full
-                // new resolution for every tiny change in finger spacing.
+                // A pause or release always requests the exact final scale.
                 pinching=true;removeCallbacks(finishPinch);postDelayed(finishPinch,90);
                 moveZoom(dist/prevDist,x,y);
             }else postInvalidateOnAnimation();
@@ -203,12 +212,12 @@ final class Board extends View {
         if(pending)fit();
         final int w=getWidth(),h=getHeight();
         // Tiny drawings are cheaper to plot directly; dense sheets use cached pixels.
-        if(accelerated&&(doc.items.size()>900||doc.vertices>14000||doc.texts.size()>90)){
+        if(mode!=RenderMode.PRECISE&&(doc.items.size()>900||doc.vertices>14000||doc.texts.size()>90)){
             if(cache==null){
                 double fit=.925*min(w/max(1e-9,bounds.w()),h/max(1e-9,bounds.h()));
                 cache=new PanCache(this,doc,bounds,face,density,light,stroke,fit);
             }
-            boolean ready=cache.draw(canvas,cx,cy,zoom,w,h,pinching);
+            boolean ready=cache.draw(canvas,cx,cy,zoom,w,h,pinching,drag);
             if(!ready&&!drag){
                 badge.set(w*.5f-density*51,10*density,w*.5f+density*51,38*density);
                 overlay.setColor(0xea152b3b);overlay.setStyle(Paint.Style.FILL);

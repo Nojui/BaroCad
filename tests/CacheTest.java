@@ -77,9 +77,9 @@ public class CacheTest {
         Bitmap tile=Bitmap.createBitmap(W,H,Bitmap.Config.ARGB_8888),direct=Bitmap.createBitmap(W,H,Bitmap.Config.ARGB_8888);
         Canvas c=new Canvas(tile);
         b.zoom=2;b.cx=1000;b.cy=2000;
-        PanTest.settle(b,c);assertTrue(b.accelerated);
-        b.accelerated=false;b.refresh(false);b.draw(new Canvas(direct));assertSeams(tile,direct);
-        b.accelerated=true;b.refresh(false);PanTest.settle(b,c);
+        PanTest.settle(b,c);assertTrue(b.mode==RenderMode.BALANCED);
+        b.setMode(RenderMode.PRECISE);b.draw(new Canvas(direct));assertSeams(tile,direct);
+        b.setMode(RenderMode.BALANCED);PanTest.settle(b,c);
         // Skia splits the stroke coverage between adjacent pixels at integral
         // coordinates. Require coverage on both sides of every shared edge, and
         // compare against the directly plotted line instead of its solid colour.
@@ -96,10 +96,10 @@ public class CacheTest {
             b.light=i%2==0;b.stroke=i%3==2;d.layer("배선").on=i%2!=0;
             b.refresh(true);b.draw(c);
         }
-        PanTest.settle(b,c);assertTrue(b.accelerated&&b.light&&b.stroke);
+        PanTest.settle(b,c);assertTrue(b.mode==RenderMode.BALANCED&&b.light&&b.stroke);
         assertEquals(Plotter.background(true),tile.getPixel(300,10));
-        b.accelerated=false;b.refresh(false);b.draw(new Canvas(direct));assertSeams(tile,direct);
-        b.accelerated=true;b.refresh(false);
+        b.setMode(RenderMode.PRECISE);b.draw(new Canvas(direct));assertSeams(tile,direct);
+        b.setMode(RenderMode.BALANCED);
         for(Cad.Layer layer:d.layers.values())layer.on=false;
         b.refresh(true);b.draw(c);assertTrue(b.empty());
         for(int value:pixels(tile))if(value!=Plotter.background(true))fail("stale layer");
@@ -117,15 +117,15 @@ public class CacheTest {
         assertEquals(beforeX,b.cx+(490-W*.5)/b.zoom,.00001);
         assertEquals(beforeY,b.cy-(650-H*.5)/b.zoom,.00001);
         PanTest.move(b,MotionEvent.ACTION_UP,1000,1064,290,650);
-        PanTest.settle(b,c);assertTrue(b.accelerated);
-        b.focus(d.texts.get(0));PanTest.settle(b,c);assertTrue(b.accelerated&&b.settled());
+        PanTest.settle(b,c);assertTrue(b.mode==RenderMode.BALANCED);
+        b.focus(d.texts.get(0));PanTest.settle(b,c);assertTrue(b.mode==RenderMode.BALANCED&&b.settled());
         double k=b.zoom;
         PanTest.move(b,0,2000,2000,1000,300);
         for(int i=1;i<=60;i++){
             PanTest.move(b,2,2000,2000+i*12,1000-(i*197)%930,300+(i*61)%1200);b.draw(c);PanTest.idle();
         }
         PanTest.move(b,1,2000,2800,0,0);PanTest.settle(b,c);
-        assertEquals(k,b.zoom,.00001);assertTrue(b.accelerated);
+        assertEquals(k,b.zoom,.00001);assertTrue(b.mode==RenderMode.BALANCED);
         b.change(1.5);b.draw(c);b.show(null);PanTest.idle();
         b.draw(c);assertEquals(Plotter.background(true),tile.getPixel(W/2,H/2));
         tile.recycle();direct.recycle();

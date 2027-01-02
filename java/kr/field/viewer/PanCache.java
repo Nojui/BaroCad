@@ -4,6 +4,7 @@ package kr.field.viewer;
 import android.graphics.*;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -38,27 +39,45 @@ final class PanCache {
     private long epoch;
     private static final int THREADS=2;
 
-    private static final class Page {
+    // In balanced mode a rapid pinch can cross many scales before another tile is ready.
+    // Keep up to two wider, local views. All pixels, including the margins, share one budget.
+    private static final long STEP_MS=56;
+    private static final double[] SPANS={2.5,6};
+    private final Page[] wider=new Page[SPANS.length];
+    private final Level[] order=new Level[3+SPANS.length];
+    private boolean balanced,previewsFailed,moving,gesturing;
+    private long lastStep;
+    private int reserved;
+    private static class Level {
+        final double z;
+        Level(double z){this.z=z;}
+        double mismatch(double zoom){return max(zoom/z,z/zoom);}
+    }
+    private static final class Page extends Level {
         final long col,row;
         final int w,h;
-        final double cx,cy,z;
+        final double cx,cy;
         volatile boolean cancelled;
         boolean busy,onscreen;
         double priority;
         long used;
         Bitmap image;
         Page(long col,long row,int w,int h,double cx,double cy,double z){
-            this.col=col;this.row=row;this.w=w;this.h=h;
-            this.cx=cx;this.cy=cy;this.z=z;
+            super(z);this.col=col;this.row=row;this.w=w;this.h=h;
+            this.cx=cx;this.cy=cy;
         }
+        boolean covers(double x,double y,double zoom,int width,int height){
+            return (abs(x-cx)*2+width/zoom)*z<=w-1&&(abs(y-cy)*2+height/zoom)*z<=h-1;
+        }
+        void drop(){cancelled=true;image=null;}
     }
-    private final class Grid {
-        final double ox,oy,z;
+    private final class Grid extends Level {
+        final double ox,oy;
         final ArrayList<Page> tiles=new ArrayList<>();
         long left=Long.MAX_VALUE,right,top,bottom;
         int lastW,lastH;
         Grid(double x,double y,double z,int w,int h){
-            this.z=z;
+            super(z);
             ox=x-floor(w*.5)/z;oy=y+floor(h*.5)/z;
         }
         Page lookup(long x,long y){
@@ -69,16 +88,21 @@ final class PanCache {
             return null;
         }
         void forget(int i){
-            Page p=tiles.remove(i);p.cancelled=true;p.image=null;
+            tiles.remove(i).drop();
         }
         void dispose(){for(int i=tiles.size()-1;i>=0;i--)forget(i);}
         // Retain sharp pixels as a temporary backdrop while the new scale fills.
         void freeze(int spare){
             for(int i=tiles.size()-1;i>=0;i--){
                 Page p=tiles.get(i);
-                if(!p.onscreen||p.image==null)forget(i);
+                // Keep recent neighbours for a small zoom-out when memory permits.
+                if(p.image==null||!p.onscreen&&(!balanced||p.priority>=1000))forget(i);
             }
             while(tiles.size()>spare)forget(tiles.size()-1);
+        }
+        boolean hasDetail(double mx,double my){
+            Page p=lookup((long)floor((mx-ox)*z/SIDE),(long)floor((oy-my)*z/SIDE));
+            return p!=null&&p.image!=null;
         }
         void request(double cx,double cy,int w,int h){
             double x=(cx-ox)*z,y=(oy-cy)*z;
@@ -101,6 +125,8 @@ final class PanCache {
                 p.onscreen=i>=l&&i<=r&&j>=t&&j<=b;
                 double dx=((i+.5)*SIDE-x)/w,dy=((j+.5)*SIDE-y)/h;
                 p.priority=(p.onscreen?0:100)+dx*dx+dy*dy;
+                // Prefer newly exposed tiles over areas with a usable previous tile.
+                if(balanced&&p.onscreen&&previous!=null&&previous.hasDetail(mx,my))p.priority+=8;
             }
             for(int i=tiles.size()-1;i>=0;i--){
                 Page p=tiles.get(i);
@@ -112,9 +138,13 @@ final class PanCache {
             tiles.sort((a,c)->Double.compare(a.priority,c.priority));
             int needed=0;
             while(needed<tiles.size()&&tiles.get(needed).onscreen)needed++;
-            int limit=max(capacity,needed);
+            if(balanced&&capacity-reserved<needed)dropWider();
+            int limit=max(capacity-reserved,needed);
+            if(previous!=null){
+                previous.freeze(max(0,limit-max(needed,tiles.size()/2)));
+                if(balanced)limit-=previous.tiles.size();
+            }
             while(tiles.size()>limit)forget(tiles.size()-1);
-            if(previous!=null)previous.freeze(max(0,limit-max(needed,tiles.size()/2)));
         }
         boolean complete(){
             for(int i=0;i<tiles.size();i++){
@@ -153,6 +183,7 @@ final class PanCache {
 
     PanCache(Board owner,Cad doc,Cad.Box bounds,Typeface face,float density,
              boolean light,boolean thick,double fit){
+        balanced=owner.mode==RenderMode.BALANCED;
         this.owner=owner;style=owner.style;legacyColors=owner.legacyColors;model=doc;this.bounds=bounds;this.light=light;this.thick=thick;
         Runtime memory=Runtime.getRuntime();
         long heap=memory.maxMemory(),remaining=heap-memory.totalMemory()+memory.freeMemory();
@@ -172,6 +203,52 @@ final class PanCache {
         });
     }
 
+    void balance(boolean enable){
+        if(enable==balanced)return;
+        balanced=enable;lastStep=0;
+        if(!enable)dropWider();
+        if(front!=null)front.lastW=-1;
+    }
+    private void dropWider(){
+        for(int i=0;i<wider.length;i++){
+            if(wider[i]!=null)wider[i].drop();
+            wider[i]=null;
+        }
+        reserved=0;
+    }
+    // Only use spare space after the current viewport is sharp. Never replace a fallback
+    // while it is still providing coverage for a zoom transition.
+    private void prepareWider(double cx,double cy,double zoom,int w,int h){
+        int count=0;
+        while(count<SPANS.length&&zoom>=whole.z*(1.28*SPANS[count]))count++;
+        int visible=0;
+        for(Page p:front.tiles)if(p.onscreen)visible++;
+        int spare=min(16,min(capacity/3,capacity-visible-3));
+        if(count==0||spare<2||previewsFailed){dropWider();return;}
+        if(spare<6)count=1;
+        long pixels=(spare/count)*COST/4;
+        double scale=min(1,min(3000.0/max(w+16,h+16),sqrt(pixels/((w+16.0)*(h+16.0)))));
+        if(scale<.45){dropWider();return;}
+        int sw=(int)((w+16)*scale),sh=(int)((h+16)*scale);
+        int slots=(int)((4L*sw*sh+COST-1)/COST);
+        reserved=0;
+        for(int i=0;i<wider.length;i++){
+            Page page=wider[i];
+            double z=zoom*scale/SPANS[i];
+            if(i>=count||z<whole.z*1.2){
+                if(page!=null)page.drop();
+                wider[i]=null;continue;
+            }
+            if(page==null||page.w!=sw||page.h!=sh||page.mismatch(z)>1.18||
+                    abs(page.cx-cx)*z>.16*sw||abs(page.cy-cy)*z>.16*sh){
+                if(page!=null)page.drop();
+                wider[i]=new Page(0,0,sw,sh,cx,cy,z);
+            }
+            reserved+=slots;
+        }
+        while(front.tiles.size()>capacity-reserved)front.forget(front.tiles.size()-1);
+    }
+
     private void submit(Page p){
         jobs++;p.busy=true;
         pool.execute(()->{
@@ -181,7 +258,7 @@ final class PanCache {
                     bitmap=Bitmap.createBitmap(p.w,p.h,Bitmap.Config.ARGB_8888);
                     bitmap.setDensity(Bitmap.DENSITY_NONE);
                     Canvas c=new Canvas(bitmap);
-                    brushes.get().paint(c,model,p.w,p.h,p.cx,p.cy,p.z,light,thick,false);
+                    brushes.get().paint(c,model,p.w,p.h,p.cx,p.cy,p.z,light,thick,false,()->p.cancelled||closed);
                     c.setBitmap(null);
                     if(!closed&&!p.cancelled)bitmap.prepareToDraw();
                 }
@@ -193,9 +270,14 @@ final class PanCache {
                 jobs--;p.busy=false;
                 if(closed)return;
                 if(!p.cancelled){
-                    if(failed||result==null){owner.cacheFailed(this);return;}
+                    if(failed||result==null){
+                        if(p==wider[0]||p==wider[1]){
+                            previewsFailed=true;dropWider();pump();return;
+                        }
+                        owner.cacheFailed(this);return;
+                    }
                     p.image=result;
-                    if(p==whole||p.onscreen)owner.postInvalidateOnAnimation();
+                    if(p==whole||p.onscreen||balanced&&!ready)owner.postInvalidateOnAnimation();
                 }
                 pump();
             });
@@ -207,54 +289,114 @@ final class PanCache {
         if(front==null)return;
         for(int i=0;i<front.tiles.size()&&jobs<THREADS;i++){
             Page p=front.tiles.get(i);
+            if(balanced&&gesturing&&!p.onscreen)break;
             if(p.image==null&&!p.busy)submit(p);
         }
-    }
-    private void backdrop(Canvas c,double cx,double cy,double zoom,int w,int h){
-        if(whole.image==null)return;
-        double scale=zoom/whole.z;
-        double x=(whole.cx-cx)*zoom+w*.5-whole.w*.5*scale;
-        double y=(cy-whole.cy)*zoom+h*.5-whole.h*.5*scale;
-        if(scale==1)c.drawBitmap(whole.image,(float)round(x),(float)round(y),fast);
-        else{
-            dest.set((float)x,(float)y,(float)(x+whole.w*scale),(float)(y+whole.h*scale));
-            c.drawBitmap(whole.image,null,dest,smooth);
+        if(balanced&&ready&&!moving&&jobs==0){
+            // At most one speculative job. Keep the other worker free for new detail.
+            for(Page page:wider)if(page!=null&&page.image==null&&!page.busy){submit(page);break;}
         }
+    }
+    private void backdrop(Page page,Canvas c,double cx,double cy,double zoom,int w,int h){
+        if(page.image==null)return;
+        double scale=zoom/page.z;
+        double x=(page.cx-cx)*zoom+w*.5-page.w*.5*scale;
+        double y=(cy-page.cy)*zoom+h*.5-page.h*.5*scale;
+        if(scale==1)c.drawBitmap(page.image,(float)round(x),(float)round(y),fast);
+        else{
+            dest.set((float)x,(float)y,(float)(x+page.w*scale),(float)(y+page.h*scale));
+            c.drawBitmap(page.image,null,dest,smooth);
+        }
+    }
+    // Draw the closest available scale last, even while zooming out. A low-resolution
+    // full drawing must never cover better pixels just because it finished later.
+    private int insert(int count,Level item,double zoom){
+        if(item==null||item instanceof Page&&((Page)item).image==null)return count;
+        int i=count;
+        while(i>0&&order[i-1].mismatch(zoom)<item.mismatch(zoom)){
+            order[i]=order[i-1];i--;
+        }
+        order[i]=item;
+        return count+1;
+    }
+    private void composite(Canvas c,double cx,double cy,double zoom,int w,int h){
+        int n=insert(0,whole,zoom);
+        for(Page p:wider)n=insert(n,p,zoom);
+        n=insert(n,previous,zoom);n=insert(n,front,zoom);
+        int first=0;
+        for(int i=n-1;i>0;i--){
+            if(order[i] instanceof Page&&((Page)order[i]).covers(cx,cy,zoom,w,h)){
+                first=i;break;
+            }
+        }
+        for(int i=0;i<n;i++){
+            Level level=order[i];order[i]=null;
+            if(i<first)continue;
+            if(level instanceof Page)backdrop((Page)level,c,cx,cy,zoom,w,h);
+            else ((Grid)level).draw(c,cx,cy,zoom,w,h);
+        }
+    }
+    private void request(double cx,double cy,double zoom,int w,int h){
+        long now=SystemClock.uptimeMillis();
+        boolean change=front==null||front.z!=zoom;
+        if(gesturing&&front!=null&&change){
+            // Reuse tiles between samples. Never request an unbounded grid for a scale jump.
+            change=front.mismatch(zoom)>1.2&&(lastStep==0||now-lastStep>=STEP_MS);
+            if(!change&&front.mismatch(zoom)>1.28)return;
+        }
+        if(change){
+            if(front!=null&&front.anyImage()){
+                if(previous!=null)previous.dispose();
+                previous=front;previous.freeze((capacity-reserved)/2);
+            }else if(front!=null)front.dispose();
+            front=new Grid(cx,cy,zoom,w,h);
+            if(gesturing)lastStep=now;
+        }
+        if(front.z==zoom)front.request(cx,cy,w,h);
+        else front.request(cx,cy,(int)ceil(w*front.z/zoom),(int)ceil(h*front.z/zoom));
     }
 
     // UI frames only composite ready bitmaps. Pending work is always asynchronous.
-    boolean draw(Canvas c,double cx,double cy,double zoom,int w,int h,boolean pinching){
+    boolean draw(Canvas c,double cx,double cy,double zoom,int w,int h,boolean pinching,boolean drag){
         c.drawColor(style.surface(light,legacyColors));
         boolean atOverview=abs(zoom/whole.z-1)<1e-7;
-        if(!pinching){
+        gesturing=pinching;moving=drag;
+        if(!pinching)lastStep=0;
+        if(!pinching||balanced){
             if(atOverview){
-                if(previous!=null){previous.dispose();previous=null;}
-                if(front!=null){front.dispose();front=null;}
-            }else{
-                if(front==null||front.z!=zoom){
-                    if(front!=null&&front.anyImage()){
-                        if(previous!=null)previous.dispose();
-                        previous=front;previous.freeze(capacity/2);
-                    }else if(front!=null)front.dispose();
-                    front=new Grid(cx,cy,zoom,w,h);
+                if(!pinching){
+                    if(previous!=null){previous.dispose();previous=null;}
+                    if(front!=null){front.dispose();front=null;}
+                    dropWider();
                 }
-                front.request(cx,cy,w,h);
+            }else request(cx,cy,zoom,w,h);
+        }
+        boolean exact=!atOverview&&front!=null&&front.z==zoom&&front.complete();
+        ready=atOverview?whole.image!=null:exact&&!pinching;
+        if(ready&&previous!=null){
+            previous.dispose();previous=null;
+            if(balanced&&exact){
+                // Refill any neighbours discarded while two tile grids shared the budget.
+                front.lastW=-1;front.request(cx,cy,w,h);
             }
         }
+        if(balanced&&ready&&!atOverview&&!drag)prepareWider(cx,cy,zoom,w,h);
         pump();
-        ready=atOverview?whole.image!=null:front!=null&&front.z==zoom&&!pinching&&front.complete();
-        if(!ready||atOverview)backdrop(c,cx,cy,zoom,w,h);
-        if(!atOverview){
-            if(!ready&&previous!=null)previous.draw(c,cx,cy,zoom,w,h);
-            if(front!=null)front.draw(c,cx,cy,zoom,w,h);
+        if(balanced&&exact)front.draw(c,cx,cy,zoom,w,h);
+        else if(balanced&&!atOverview)composite(c,cx,cy,zoom,w,h);
+        else{
+            if(!ready||atOverview)backdrop(whole,c,cx,cy,zoom,w,h);
+            if(!atOverview){
+                if(!ready&&previous!=null)previous.draw(c,cx,cy,zoom,w,h);
+                if(front!=null)front.draw(c,cx,cy,zoom,w,h);
+            }
         }
-        if(ready&&previous!=null){previous.dispose();previous=null;}
         return ready;
     }
     boolean settled(){return ready&&jobs==0;}
     void close(){
         if(closed)return;
-        closed=true;pool.shutdownNow();whole.image=null;
+        closed=true;pool.shutdownNow();whole.image=null;dropWider();
         if(front!=null)front.dispose();
         if(previous!=null)previous.dispose();
     }

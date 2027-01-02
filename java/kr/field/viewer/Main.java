@@ -287,7 +287,7 @@ public final class Main extends Activity {
         findbar.addView(icon("close","찾기 닫기",SUB,this::hideSearch),lp(44,44));findbar.setVisibility(View.GONE);
         LinearLayout strip=row();root.addView(strip,lp(M,54));
         FrameLayout pane=new FrameLayout(this);root.addView(pane,flex(M,0));
-        board=new Board(this,face);board.accelerated=getPreferences(0).getBoolean("accelerated",true);pane.addView(board,new FrameLayout.LayoutParams(M,M));
+        board=new Board(this,face);board.mode=RenderMode.load(getPreferences(0));pane.addView(board,new FrameLayout.LayoutParams(M,M));
         Appearance.load(board,getPreferences(0));board.stroke=getPreferences(0).getBoolean("thick",false);
         scale=txt("1.0×",12,INK,true);pad(scale,11,5);scale.setGravity(Gravity.CENTER);scale.setMinWidth(dp(60));
         scale.setBackground(round(0xcb14283c,14));
@@ -321,22 +321,23 @@ public final class Main extends Activity {
         hideSearch();
         String[] actions={"PDF 내보내기","측정·손글씨 기록   "+board.notes.saved.size(),
             "외부참조   "+sheet.links.size()+(sheet.incomplete()?"   ·   누락 확인":""),
-            "화면 설정   ·   배경·색상·참조 밝기","측정 단위   ·   "+Notes.unitLabel(board.notes.factor),"도면 정보 및 표시 설정","신·구 도면 비교","글꼴 관리","모형과 배치","책갈피","원본 다시 읽기","도면 색상   ·   "+Appearance.modes[Appearance.palette(board)],"레이어 골라 열기"};
+            "화면 설정   ·   배경·색상·참조 밝기","도면 표시 성능   ·   "+board.mode.label,"측정 단위   ·   "+Notes.unitLabel(board.notes.factor),"도면 정보 및 표시 설정","신·구 도면 비교","글꼴 관리","모형과 배치","책갈피","원본 다시 읽기","도면 색상   ·   "+Appearance.modes[Appearance.palette(board)],"레이어 골라 열기"};
         new AlertDialog.Builder(this).setTitle("더보기").setItems(actions,(d,i)->{
             switch(i){
                 case 0:exchange.pdf();break;
                 case 1:field.records();break;
                 case 2:exchange.links();break;
                 case 3:Appearance.show(this);break;
-                case 4:field.units();break;
-                case 5:details();break;
-                case 6:Revision.choose(this);break;
-                case 7:fonts.show();break;
-                case 8:desk.pages();break;
-                case 9:desk.pins();break;
-                case 10:reload();break;
-                case 11:colors();break;
-                case 12:LayerUi.choose(this,sheet);break;
+                case 4:RenderMode.show(this);break;
+                case 5:field.units();break;
+                case 6:details();break;
+                case 7:Revision.choose(this);break;
+                case 8:fonts.show();break;
+                case 9:desk.pages();break;
+                case 10:desk.pins();break;
+                case 11:reload();break;
+                case 12:colors();break;
+                case 13:LayerUi.choose(this,sheet);break;
             }
         }).setNegativeButton("닫기",null).show();
     }
@@ -450,10 +451,8 @@ public final class Main extends Activity {
         s+="배치 "+sheet.model.pages.layouts.size()+"개   ·   평면 직사각형 뷰포트 지원\n배치의 측정값은 종이 좌표 기준이에요. 실측은 모형에서 단위를 확인하세요.\n\n";
         s+="원래 글꼴과 문자 폭, 줄바꿈, 선 종류가 다를 수 있어요. 중요한 내용은 승인된 원본과 대조하세요.";
         new AlertDialog.Builder(this).setTitle("도면 정보").setMessage(s).setPositiveButton("닫기",null)
-            .setNegativeButton(board.accelerated?"빠른 이동 끄기":"빠른 이동 켜기",(dlg,w)->{
-                board.accelerated=!board.accelerated;
-                getPreferences(0).edit().putBoolean("accelerated",board.accelerated).apply();board.refresh(false);
-            }).setNeutralButton(board.stroke?"기본 선 두께":"선 굵게",(dlg,w)->{
+            .setNegativeButton("표시 성능",(dlg,w)->RenderMode.show(this))
+            .setNeutralButton(board.stroke?"기본 선 두께":"선 굵게",(dlg,w)->{
                 board.stroke=!board.stroke;getPreferences(0).edit().putBoolean("thick",board.stroke).apply();board.refresh(false);
             }).show();
     }

@@ -4,6 +4,7 @@ package kr.field.viewer;
 import android.graphics.*;
 import android.util.SparseArray;
 import java.util.ArrayList;
+import java.util.function.BooleanSupplier;
 import static java.lang.Math.*;
 
 /** Thread-confined paint state. Only the model and immutable style inputs are shared. */
@@ -125,6 +126,15 @@ final class Plotter {
     /** Paint one region at one scale. Screen coordinates stay local, even for large map origins. */
     void paint(Canvas canvas,Cad doc,int w,int h,double cx,double cy,double zoom,
                boolean light,boolean thick,boolean simplify){
+        paint(canvas,doc,w,h,cx,cy,zoom,light,thick,simplify,null);
+    }
+    private static boolean cancelled(BooleanSupplier stale){
+        return Thread.currentThread().isInterrupted()||stale!=null&&stale.getAsBoolean();
+    }
+    // A pinch can supersede a slow region long before it finishes. Poll at batch
+    // boundaries so obsolete work does not hold up the next visible region.
+    void paint(Canvas canvas,Cad doc,int w,int h,double cx,double cy,double zoom,
+               boolean light,boolean thick,boolean simplify,BooleanSupplier stale){
         this.light=light;
         if(!print)canvas.drawColor(style.surface(light,legacy));
         final double hw=.5*w,hh=.5*h;
@@ -136,7 +146,7 @@ final class Plotter {
         final int count=visible.size();
         p.setStyle(Paint.Style.FILL);
         for(int i=0;i<count;i++){
-            if((i&2047)==0&&Thread.currentThread().isInterrupted()){discard();return;}
+            if((i&2047)==0&&cancelled(stale)){discard();return;}
             Cad.Item e=visible.get(i);
             if(!e.fill)continue;
             path.rewind();path.setFillType(Path.FillType.EVEN_ODD);
@@ -154,7 +164,7 @@ final class Plotter {
         p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(weight);
         final double right=w+weight,bottom=h+weight;
         for(int i=0;i<count;i++){
-            if((i&2047)==0&&Thread.currentThread().isInterrupted()){discard();return;}
+            if((i&2047)==0&&cancelled(stale)){discard();return;}
             Cad.Item e=visible.get(i);
             if(e.circle){
                 float radius=(float)(e.size*zoom);
@@ -188,7 +198,7 @@ final class Plotter {
         }
         for(int i=0;i<batches.size();i++)batches.valueAt(i).draw(canvas,p,batches.keyAt(i));
         for(int i=0;i<count;i++){
-            if((i&1023)==0&&Thread.currentThread().isInterrupted()){discard();return;}
+            if((i&1023)==0&&cancelled(stale)){discard();return;}
             Cad.Item e=visible.get(i);if(e.text==null)continue;
             double height=e.size*zoom;
             if(height<(print?.01:simplify?6:2.25)||height>120000)continue;
