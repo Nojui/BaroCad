@@ -92,7 +92,12 @@ public final class Main extends Activity {
         if(i!=null&&Intent.ACTION_VIEW.equals(i.getAction())&&i.getData()!=null&&"content".equals(i.getScheme()))open(i.getData());
     }
     @Override protected void onPause(){if(board!=null)board.savePose();super.onPause();}
-    @Override protected void onDestroy(){request++;worker.shutdownNow();if(catalog!=null)catalog.pictures.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){
+        request++;worker.shutdownNow();
+        if(exchange!=null)exchange.dismissFolderPrompt();
+        if(catalog!=null)catalog.pictures.shutdownNow();
+        super.onDestroy();
+    }
     @Override public void onBackPressed(){
         if(loading!=null){cancel();return;}
         if(board!=null){
@@ -101,6 +106,7 @@ public final class Main extends Activity {
         }else super.onBackPressed();
     }
     void home(){
+        exchange.dismissFolderPrompt();
         if(board!=null){board.savePose();restoreSolo();}
         sheet=null;field=null;beforeSolo.clear();
         if(search!=null)keyboard(false);
@@ -184,6 +190,7 @@ public final class Main extends Activity {
         if(desk.busy())return;
         if(uri!=null&&!"content".equals(uri.getScheme())){toast("도면 열기에서 파일을 선택해 주세요.");return;}
         if(loading!=null)cancel();
+        exchange.dismissFolderPrompt();
         if(board!=null){board.savePose();restoreSolo();hideSearch();board.show(null);board=null;found.clear();}
         sheet=null;field=null;beforeSolo.clear();
         Sources.Directory active=shelf.active;
@@ -301,7 +308,9 @@ public final class Main extends Activity {
         board.show(scene,local);field=new FieldUi(this,strip,tools);
         if(scene.selected!=null)toast("일부 레이어만 표시 중 · 더보기에서 전체 열기");
         if(sheet.incomplete()){
-            if(scene.items.isEmpty())exchange.links();else toast("외부참조 누락 · 더보기에서 연결할 수 있어요.");
+            if(sheet.needsFolder)exchange.offerFolder();
+            else if(scene.items.isEmpty())exchange.links();
+            else toast("외부참조 누락 · 더보기에서 연결할 수 있어요.");
         }else if(board.empty())toast("보이는 레이어가 없어요. 레이어에서 켜 주세요.");
         else if(!sheet.links.isEmpty()){
             for(Sources.Link link:sheet.links)if(link.recovered){toast("직접 지정한 파일 누락 · 자동으로 다시 연결했어요. 외부참조에서 확인하세요.");return;}

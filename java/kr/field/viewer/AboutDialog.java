@@ -19,7 +19,7 @@ final class AboutDialog {
     }
     String commit(){String key=release.getProperty("commit","");return key.matches("[0-9a-f]{40}")?key:"";}
     void show(){
-        new AlertDialog.Builder(a).setTitle("바로도면  2.2.0"+(commit().isEmpty()?"  ·  시험판":""))
+        new AlertDialog.Builder(a).setTitle("바로도면  2.2.1"+(commit().isEmpty()?"  ·  시험판":""))
             .setItems(new String[]{"빠른 사용법","오픈소스 라이선스","소스코드  ·  GitHub","개인정보 처리방침","개발자 이준호에게 문의\n"+EMAIL},(d,i)->{
                 if(i==0)a.license("Guide.txt");
                 if(i==1)licenses();
@@ -43,7 +43,7 @@ final class AboutDialog {
         AlertDialog.Builder msg=new AlertDialog.Builder(a).setTitle("바로도면 소스코드")
             .setNegativeButton("닫기",null);
         String text="GNU GPL v3 이상에 따라 사용·수정·재배포할 수 있습니다. 별도의 보증은 없습니다.\n\n";
-        if(rev.isEmpty())msg.setMessage(text+"시험판과 같이 제공된 BaroCad-2.2.0-source.zip을 이용하세요. 공개 예정 경로는 아래와 같습니다.\n\n"+REPO);
+        if(rev.isEmpty())msg.setMessage(text+"시험판과 같이 제공된 BaroCad-2.2.1-source.zip을 이용하세요. 공개 예정 경로는 아래와 같습니다.\n\n"+REPO);
         else msg.setMessage(text+REPO+"\n\n이 버전의 커밋\n"+rev+"\n\n소스와 빌드 스크립트를 무료로 받을 수 있습니다.")
             .setPositiveButton("소스 ZIP",(d,i)->link(REPO+"/archive/"+rev+".zip"))
             .setNeutralButton("GitHub",(d,i)->link(REPO+"/tree/"+rev));

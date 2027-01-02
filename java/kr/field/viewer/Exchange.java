@@ -26,6 +26,25 @@ final class Exchange {
             }
         };
     }
+    private AlertDialog folderPrompt;
+    void dismissFolderPrompt(){
+        if(folderPrompt!=null){folderPrompt.dismiss();folderPrompt=null;}
+    }
+    void offerFolder(){
+        Sources.Sheet opened=a.sheet;
+        if(opened==null||!opened.needsFolder||opened.folderPromptShown||a.isFinishing()||a.isDestroyed())return;
+        dismissFolderPrompt();
+        opened.folderPromptShown=true;
+        AlertDialog dialog=new AlertDialog.Builder(a)
+            .setTitle(opened.doc.items.isEmpty()?"도면이 비어 보일 수 있어요":"도면 일부가 안 보일 수 있어요")
+            .setMessage("이 도면은 다른 도면 파일(외부참조)도 함께 사용해요.\n\n"
+                +"도면 파일들이 들어 있는 폴더를 한 번 등록하면 하위 폴더까지 자동으로 찾아서 함께 보여 줘요.")
+            .setPositiveButton("폴더 등록",(d,i)->{if(a.sheet==opened&&a.board!=null)a.shelf.pick();})
+            .setNegativeButton("그냥 열기",null).create();
+        folderPrompt=dialog;
+        dialog.setOnDismissListener(d->{if(folderPrompt==dialog)folderPrompt=null;});
+        dialog.show();
+    }
     void links(){
         Sources.Sheet sheet=a.sheet;if(sheet==null)return;
         if(sheet.links.isEmpty()){a.toast("이 모형에 외부참조가 없어요.");return;}

@@ -144,6 +144,8 @@ final class Sources {
         Directory folder,extra;
         Uri uri;
         boolean dwgDemo;
+        // One prompt per open sheet, shared by its model and layout tabs.
+        boolean needsFolder,folderPromptShown;
         boolean incomplete(){
             for(Link l:links)if(!l.ok)return true;
             return false;
@@ -234,6 +236,11 @@ final class Sources {
         if(file.isEmpty())return null;
         if(!file.contains("."))file+=".dwg";
         if(!cadName(file))return null;
+        if(sheet.folder==null&&sheet.extra==null){
+            // Only a supported, unresolved automatic lookup needs a folder.
+            sheet.needsFolder=true;
+            return null;
+        }
         boolean secondary=sheet.extra!=null&&sheet.extra.locations.containsKey(identity(parent));
         List<Entry> list=candidates(secondary?sheet.extra:sheet.folder,parent,file,skip,link);
         if(list.isEmpty())list=candidates(secondary?sheet.folder:sheet.extra,parent,file,skip,link);

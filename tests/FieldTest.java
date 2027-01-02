@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package kr.field.viewer;
+import android.app.AlertDialog;
 import android.content.*;
 import android.graphics.*;
 import android.net.Uri;
@@ -13,6 +14,7 @@ import java.util.*;
 import org.robolectric.*;
 import org.robolectric.annotation.*;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadows.ShadowAlertDialog;
 import org.junit.*;
 import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
@@ -225,6 +227,88 @@ public class FieldTest {
         l=run(d).links.get(0);assertTrue(l.detail,l.ok&&l.recovered);assertTrue(l.detail.endsWith("east/Base.dxf"));
         stream(west,new byte[]{1,2,3});l=run(d).links.get(0);
         assertFalse("Do not substitute a corrupt drawing",l.ok);
+    }
+    Uri standalone(String name)throws Exception{
+        Uri u=DocumentsContract.buildDocumentUri(AUTH,"root/set/"+name);
+        stream(u,Files.readAllBytes(new File("kit/tests/Plans",name).toPath()));return u;
+    }
+    void finishUiJob()throws Exception{
+        a.worker.submit(()->{}).get(12,java.util.concurrent.TimeUnit.SECONDS);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+    AlertDialog openSingle(Uri u)throws Exception{
+        a.open(u);finishUiJob();
+        assertNotNull(a.board);assertTrue(a.sheet.needsFolder);
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(dialog);assertTrue(dialog.isShowing());
+        assertEquals("폴더 등록",dialog.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+        assertEquals("그냥 열기",dialog.getButton(AlertDialog.BUTTON_NEGATIVE).getText().toString());
+        assertTrue(Shadows.shadowOf(dialog).getMessage().toString().contains("외부참조"));
+        return dialog;
+    }
+    @Test public void skipKeepsDrawingAndDoesNotPromptOnTabSwitch()throws Exception{
+        AlertDialog prompt=openSingle(standalone("Lighting.dxf"));
+        Sources.Sheet first=a.sheet;
+        prompt.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(prompt.isShowing());assertSame(first.doc,a.board.doc);
+        assertFalse(first.doc.items.isEmpty());assertTrue(first.incomplete());
+        assertTrue(a.shelf.trees.getAll().isEmpty());
+        assertNull(Shadows.shadowOf(a).getNextStartedActivity());
+        a.open(standalone("Base.dxf"));finishUiJob();
+        assertFalse(a.sheet.needsFolder);assertTrue(a.sheet.links.isEmpty());
+        a.desk.activate(first,first.model);
+        assertSame(prompt,ShadowAlertDialog.getLatestAlertDialog());assertFalse(prompt.isShowing());
+        a.exchange.links();
+        AlertDialog manual=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("참조 폴더 선택",manual.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
+        manual.dismiss();
+    }
+    @Test public void grantFolderReloadsAndReopeningNeedsNoAlert()throws Exception{
+        Uri u=standalone("Lighting.dxf");AlertDialog prompt=openSingle(u);
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        Intent pick=Shadows.shadowOf(a).getNextStartedActivity();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE,pick.getAction());
+        assertTrue((pick.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0);
+        assertEquals(0,pick.getFlags()&Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        assertFalse(prompt.isShowing());
+        a.onActivityResult(Main.TREE,Main.RESULT_OK,new Intent().setData(tree));
+        finishUiJob();finishUiJob();
+        assertTrue(a.shelf.trees.contains(tree.toString()));assertEquals(u,a.sheet.uri);
+        assertFalse(a.sheet.incomplete());assertFalse(a.sheet.needsFolder);
+        assertEquals(4,a.board.doc.texts.size());assertEquals(1,a.desk.tabs.size());
+        AlertDialog prior=ShadowAlertDialog.getLatestAlertDialog();assertFalse(prior.isShowing());
+        a.open(u);finishUiJob();
+        assertSame(prior,ShadowAlertDialog.getLatestAlertDialog());assertFalse(a.sheet.incomplete());
+    }
+    @Test public void pickerCancelAndNewDocument()throws Exception{
+        Uri u=standalone("Lighting.dxf");AlertDialog prompt=openSingle(u);
+        Sources.Sheet first=a.sheet;
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        a.onActivityResult(Main.TREE,Main.RESULT_CANCELED,null);
+        assertFalse(prompt.isShowing());assertSame(first.doc,a.board.doc);
+        assertTrue(a.shelf.trees.getAll().isEmpty());
+        AlertDialog reopened=openSingle(u);
+        a.onNewIntent(new Intent(Intent.ACTION_VIEW).setDataAndType(standalone("Base.dxf"),"application/dxf"));
+        finishUiJob();assertFalse(reopened.isShowing());assertFalse(a.sheet.incomplete());
+    }
+    @Test public void folderHelpOnlyWhenRegistrationCanHelp()throws Exception{
+        Sources.Sheet missing=run(folder("Base.dxf","A/unrelated.dxf"));
+        assertTrue(missing.incomplete());assertFalse(missing.needsFolder);
+        Sources.Sheet ambiguous=run(folder("Base.dxf","A/east/Base.dxf","A/west/Base.dxf"));
+        assertEquals(2,ambiguous.links.get(0).choices.size());assertFalse(ambiguous.needsFolder);
+        Uri u=standalone("Lighting.dxf");
+        Sources.Sheet first=new Sources(a,a.face,x->{},(i,o)->0).open(u,false,null);
+        assertTrue(first.needsFolder);
+        Uri override=file("Base.dxf");
+        a.getSharedPreferences("refs",0).edit().putString(first.links.get(0).key,override.toString()).apply();
+        Sources.Sheet manual=new Sources(a,a.face,x->{},(i,o)->0).open(u,false,null);
+        assertFalse(manual.incomplete());assertFalse(manual.needsFolder);
+        stream(override,new byte[]{1,2,3});
+        Sources.Sheet damaged=new Sources(a,a.face,x->{},(i,o)->0).open(u,false,null);
+        assertTrue(damaged.incomplete());assertFalse(damaged.needsFolder);
     }
     @Test public void pickerAndReopen()throws Exception{
         Uri single=DocumentsContract.buildDocumentUri(AUTH,"root/set/Lighting.dxf");
