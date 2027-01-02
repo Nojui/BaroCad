@@ -20,15 +20,30 @@ final class Revision {
             int h=Objects.hash(e.layer.name,e.color,e.text,e.style,e.align,e.vertical,e.circle,e.fill);
             for(double v:new double[]{e.x,e.y,e.size,e.angle,e.ratio,e.fit})h=31*h+Long.hashCode(q(v));
             if(p!=null)for(int j=0;j<p.length;j++)h=h*31+Long.hashCode(at(j));
+            if(e.crop!=null)for(double v:new double[]{e.crop.l,e.crop.b,e.crop.r,e.crop.t})h=31*h+Long.hashCode(q(v));
             hash=h;
         }
         long q(double v){return Double.doubleToLongBits(Math.rint(v*1e5)/1e5+0.0);}
-        long at(int j){return q(e.path[reverse?j^2:j]);}
+        long at(int j){return q(e.world(reverse?j^2:j));}
+        boolean sameCrop(Cad.Box a,Cad.Box b){
+            if(a==b)return true;
+            if(a==null||b==null||q(a.l)!=q(b.l)||q(a.r)!=q(b.r)||q(a.b)!=q(b.b)||q(a.t)!=q(b.t))return false;
+            // Rectangle ancestors are already folded into the effective bounds.
+            Clip u=a instanceof Clip?(Clip)a:null,v=b instanceof Clip?(Clip)b:null;
+            while(true){
+                while(u!=null&&u.rect)u=u.parent;
+                while(v!=null&&v.rect)v=v.parent;
+                if(u==v)return true;
+                if(u==null||v==null||u.ring.length!=v.ring.length)return false;
+                for(int j=0;j<u.ring.length;j++)if(q(u.ring[j])!=q(v.ring[j]))return false;
+                u=u.parent;v=v.parent;
+            }
+        }
         @Override public int hashCode(){return hash;}
         @Override public boolean equals(Object o){
             if(!(o instanceof Shape))return false;
             Shape s=(Shape)o;Cad.Item i=s.e;
-            if(hash!=s.hash||!e.layer.name.equals(i.layer.name)||e.color!=i.color||e.align!=i.align||e.vertical!=i.vertical||
+            if(hash!=s.hash||!sameCrop(e.crop,i.crop)||!e.layer.name.equals(i.layer.name)||e.color!=i.color||e.align!=i.align||e.vertical!=i.vertical||
                !Objects.equals(e.text,i.text)||!Objects.equals(e.style,i.style)||e.circle!=i.circle||e.fill!=i.fill||
                q(e.size)!=q(i.size)||q(e.x)!=q(i.x)||q(e.y)!=q(i.y)||q(e.angle)!=q(i.angle)||q(e.fit)!=q(i.fit)||q(e.ratio)!=q(i.ratio))return false;
             if(e.path==null||i.path==null)return e.path==i.path;

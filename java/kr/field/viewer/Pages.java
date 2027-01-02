@@ -56,7 +56,7 @@ final class Pages {
             if(layouts.size()>=100||used>230000||points>2000000||scanned>6000000){model.omissions.add("대형 배치 일부");break;}
             Cad p=layouts.getOrDefault(name,new Cad());p.pageName=name;p.encoding=model.encoding;
             p.layers.putAll(model.layers);p.blocks.putAll(model.blocks);p.styles.putAll(model.styles);
-            p.widthOf=metrics;p.expand(b,ID,null,null,7,new HashSet<>());used+=p.items.size();points+=p.vertices;
+            p.setSelection(model.selected);p.widthOf=metrics;p.expand(b,ID,null,null,7,new HashSet<>());used+=p.items.size();points+=p.vertices;
             List<RecordView> list=views.getOrDefault(b,Collections.emptyList());
             boolean hasMain=false;for(RecordView v:list)if(v.id>1)hasMain=true;
             for(RecordView view:list){
@@ -72,21 +72,17 @@ final class Pages {
                     if(!area.overlaps(x-w,y-h,x+w,y+h))continue;
                     projected.a.add(i);used++;points+=i.path==null?1:i.path.length/2;
                 }
-                int start=p.items.size();p.expand(projected,t,null,null,7,new HashSet<>());
-                for(int k=start;k<p.items.size();k++){
-                    Item i=p.items.get(k);i.parents=projected.a.get(k-start).parents;
-                    if(i.l<area.l||i.r>area.r||i.b<area.b||i.t>area.t){
-                        i.crop=area;i.l=max(i.l,area.l);i.b=max(i.b,area.b);i.r=min(i.r,area.r);i.t=min(i.t,area.t);
-                    }
-                }
+                p.expand(projected,t,null,null,7,new HashSet<>(),new Clip(Clip.corners(area),null));
                 if(full){p.omissions.add("대형 뷰포트 일부");break;}
             }
-            p.widthOf=null;p.blocks.clear();p.root=p.current=null;
+            p.clips+=model.clips;p.widthOf=null;p.blocks.clear();p.root=p.current=null;
             p.warning=model.warning;p.omissions.addAll(model.omissions);p.xrefs.addAll(model.xrefs);
             p.items.removeIf(i->i.l>i.r||i.b>i.t);p.texts.removeIf(i->i.l>i.r||i.b>i.t);
             if(!p.items.isEmpty()){p.index=new Index(p.items.toArray(new Item[0]),0,p.items.size());layouts.put(name,p);}
             model.omissions.addAll(p.omissions);
         }
+        // Viewports may reuse a linear transform. Drop that construction cache after projection.
+        if(scanned!=0)for(Item item:model.items)item.template=null;
         blocks.clear();views.clear();owners.clear();names.clear();layerHandles.clear();
     }
 }

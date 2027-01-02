@@ -22,10 +22,10 @@ gcc -Isim/src -I"$src/src" -I"$src/include" kit/native/reader.c sim/src/.libs/li
 ./reader kit/assets/demo.dwg trial/demo.dxf
 ./reader kit/tests/HangulCheck.dwg trial/check.dxf
 for v in 2000 2004 2007 2010 2013 2018; do ./reader "$src/test/test-data/example_$v.dwg" "trial/v$v.dxf"; done
-java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -Xlint:-options -d trial kit/java/kr/field/viewer/{Cad,Pages}.java kit/tests/{Probe,Stress}.java
+java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -Xlint:-options -d trial kit/java/kr/field/viewer/{Cad,Pages,Boundary,Clip}.java kit/tests/{Probe,Stress}.java
 java -cp trial kr.field.viewer.Probe trial/*.dxf kit/assets/demo.dxf
 java -Xmx256m -cp trial kr.field.viewer.Stress
 CP="kit/out/classes:$(printf "%s:" testdep/libs/*.jar):testdep/android-all-14-robolectric-10818077.jar"
 mkdir -p testdep/bin
-java -m jdk.compiler/com.sun.tools.javac.Main -proc:none -source 8 -target 8 -Xlint:-options -cp "$CP" -d testdep/bin kit/tests/{ScreenTest,PanTest,CacheTest,FieldTest,AboutUiTest,StoreTest}.java
-java -Djava.library.path="$PWD/sim" --add-opens=java.base/java.io=ALL-UNNAMED -Xmx2400m -Drobolectric.offline=true -Drobolectric.dependency.dir="$PWD/testdep" -cp "testdep/bin:$CP" org.junit.runner.JUnitCore kr.field.viewer.ScreenTest kr.field.viewer.PanTest kr.field.viewer.CacheTest kr.field.viewer.FieldTest kr.field.viewer.AboutUiTest kr.field.viewer.StoreTest
+java -m jdk.compiler/com.sun.tools.javac.Main -proc:none -source 8 -target 8 -Xlint:-options -cp "$CP" -d testdep/bin kit/tests/{ScreenTest,PanTest,CacheTest,FieldTest,AboutUiTest,StoreTest,UpgradeTest}.java
+java -Djava.library.path="$PWD/sim" --add-opens=java.base/java.io=ALL-UNNAMED -Xmx2400m -Drobolectric.offline=true -Drobolectric.dependency.dir="$PWD/testdep" -cp "testdep/bin:$CP" org.junit.runner.JUnitCore kr.field.viewer.ScreenTest kr.field.viewer.PanTest kr.field.viewer.CacheTest kr.field.viewer.FieldTest kr.field.viewer.AboutUiTest kr.field.viewer.StoreTest kr.field.viewer.UpgradeTest

@@ -96,6 +96,7 @@ public final class Main extends Activity {
     @Override public void onBackPressed(){
         if(loading!=null){cancel();return;}
         if(board!=null){
+            if(board.pickNext){board.pickNext=false;toast("레이어 선택을 취소했어요.");return;}
             if(field!=null&&board.notes.mode!=Notes.VIEW)field.leave();else if(findbar.getVisibility()==View.VISIBLE)hideSearch();else home();
         }else super.onBackPressed();
     }
@@ -173,10 +174,13 @@ public final class Main extends Activity {
     void cancel(){
         request++;if(loading!=null)loading.cancel(true);loading=null;home();
     }
-    void reload(){if(sheet!=null)open(sheet.uri,sheet.dwgDemo);}
+    void reload(){if(sheet!=null)openAt(sheet.uri,sheet.dwgDemo,"","",sheet.model.selected);}
     void open(final Uri uri){open(uri,false);}
     void open(final Uri uri,boolean dwgDemo){openAt(uri,dwgDemo,"","");}
     void openAt(final Uri uri,boolean dwgDemo,String target,String phrase){
+        openAt(uri,dwgDemo,target,phrase,null);
+    }
+    void openAt(final Uri uri,boolean dwgDemo,String target,String phrase,Set<String> selected){
         if(desk.busy())return;
         if(uri!=null&&!"content".equals(uri.getScheme())){toast("도면 열기에서 파일을 선택해 주세요.");return;}
         if(loading!=null)cancel();
@@ -197,10 +201,10 @@ public final class Main extends Activity {
                 Context ctx=getApplicationContext();
                 Sources loader=new Sources(ctx,face,s->runOnUiThread(()->{if(ticket==request)status.setText(s);}),
                     (input,output)->Decoder.decode(ctx,input,output));
-                Sources.Sheet opened=loader.open(uri,dwgDemo,null,hint);
+                Sources.Sheet opened=loader.open(uri,dwgDemo,null,hint,selected);
                 if(!target.isEmpty())opened.doc=opened.model.pages.page(opened.model,target);
                 fonts.apply(opened);
-                if(uri!=null)try{catalog.draw(uri,opened.model.items.isEmpty()?opened.doc:opened.model);}catch(Exception ignored){}
+                if(uri!=null&&selected==null)try{catalog.draw(uri,opened.model.items.isEmpty()?opened.doc:opened.model);}catch(Exception ignored){}
                 Notes local=new Notes(ctx,opened.localId(),opened.doc.units);
                 runOnUiThread(()->{
                     if(ticket!=request||isDestroyed())return;
@@ -223,6 +227,17 @@ public final class Main extends Activity {
                         });
                     }
                 });
+            }catch(Cad.Limit limit){
+                List<String> choices=limit.choices;
+                runOnUiThread(()->{
+                    if(ticket!=request||isDestroyed())return;
+                    loading=null;home();
+                    new AlertDialog.Builder(this).setTitle("전체 도면을 표시하지 못했어요")
+                        .setMessage(selected==null?"표시 한도에 도달했어요. 필요한 레이어만 골라서 다시 열 수 있어요.":
+                           "선택한 레이어에 표시할 객체가 없거나 표시 한도를 넘었어요. 다른 레이어를 골라 주세요.")
+                        .setPositiveButton("레이어 선택",(d,i)->LayerUi.choose(this,uri,dwgDemo,choices,selected))
+                        .setNegativeButton("닫기",null).show();
+                });
             }catch(Throwable e){
                 String reason=e instanceof OutOfMemoryError?"도면이 기기 메모리보다 커요.":e instanceof FileNotFoundException||e instanceof SecurityException?
                     "파일이 이동되었거나 읽기 권한이 없어요. 도면 열기에서 다시 선택하세요.":
@@ -235,7 +250,7 @@ public final class Main extends Activity {
         });
     }
     void viewer(Cad scene){
-        Sources.Sheet temp=new Sources.Sheet();temp.doc=scene;temp.id=Sources.key(filename);sheet=temp;
+        Sources.Sheet temp=new Sources.Sheet();temp.model=temp.doc=scene;temp.id=Sources.key(filename);sheet=temp;
         viewer(scene,new Notes(this,temp.id,scene.units));
     }
     void viewer(Cad scene,Notes local){
@@ -245,8 +260,8 @@ public final class Main extends Activity {
         bar.addView(icon("back","뒤로",INK,this::onBackPressed),lp(46,46));
         LinearLayout file=col();bar.addView(file,flex(0,W));
         title=single(filename,16,INK,true);file.addView(title,lp(M,W));
-        boolean caution=scene.warning!=0||!scene.omissions.isEmpty()||!scene.xrefs.isEmpty();
-        subtitle=single(Pages.label(scene)+(caution?"  ·  일부 누락 가능  ⓘ":scene.pageName.isEmpty()?"  ·  읽기 전용":"  ·  종이 좌표"),12,caution?AMBER:SUB,false);
+        boolean caution=scene.selected!=null||scene.warning!=0||!scene.omissions.isEmpty()||!scene.xrefs.isEmpty();
+        subtitle=single(Pages.label(scene)+(scene.selected!=null?"  ·  선택 레이어만 표시":caution?"  ·  일부 누락 가능  ⓘ":scene.pageName.isEmpty()?"  ·  읽기 전용":"  ·  종이 좌표"),12,caution?AMBER:SUB,false);
         file.addView(subtitle,lp(M,W));action(file,0,8,this::details);
         if(sheet.uri!=null){
             LinearLayout star=row();bar.addView(star,lp(44,44));shelf.starButton(star,sheet.uri,filename,null);
@@ -266,8 +281,7 @@ public final class Main extends Activity {
         LinearLayout strip=row();root.addView(strip,lp(M,54));
         FrameLayout pane=new FrameLayout(this);root.addView(pane,flex(M,0));
         board=new Board(this,face);board.accelerated=getPreferences(0).getBoolean("accelerated",true);pane.addView(board,new FrameLayout.LayoutParams(M,M));
-        board.legacyColors=getPreferences(0).getBoolean("legacyColors",false);
-        board.light=getPreferences(0).getBoolean("light",false);board.stroke=getPreferences(0).getBoolean("thick",false);
+        Appearance.load(board,getPreferences(0));board.stroke=getPreferences(0).getBoolean("thick",false);
         scale=txt("1.0×",12,INK,true);pad(scale,11,5);scale.setGravity(Gravity.CENTER);scale.setMinWidth(dp(60));
         scale.setBackground(round(0xcb14283c,14));
         FrameLayout.LayoutParams place=new FrameLayout.LayoutParams(W,W,Gravity.BOTTOM|Gravity.START);
@@ -285,6 +299,7 @@ public final class Main extends Activity {
         controls.addView(icon("minus","축소",INK,()->board.change(1/1.75)),lp(44,44));
         LinearLayout tools=row();pad(tools,4,0);root.addView(tools,lp(M,68));
         board.show(scene,local);field=new FieldUi(this,strip,tools);
+        if(scene.selected!=null)toast("일부 레이어만 표시 중 · 더보기에서 전체 열기");
         if(sheet.incomplete()){
             if(scene.items.isEmpty())exchange.links();else toast("외부참조 누락 · 더보기에서 연결할 수 있어요.");
         }else if(board.empty())toast("보이는 레이어가 없어요. 레이어에서 켜 주세요.");
@@ -297,13 +312,13 @@ public final class Main extends Activity {
         hideSearch();
         String[] actions={"PDF 내보내기","측정·손글씨 기록   "+board.notes.saved.size(),
             "외부참조   "+sheet.links.size()+(sheet.incomplete()?"   ·   누락 확인":""),
-            board.light?"어두운 배경":"밝은 배경","측정 단위   ·   "+Notes.unitLabel(board.notes.factor),"도면 정보 및 표시 설정","신·구 도면 비교","글꼴 관리","모형과 배치","책갈피","원본 다시 읽기","도면 색상   ·   "+(board.legacyColors?"기존 색상":"CAD 기본색")};
+            "화면 설정   ·   배경·색상·참조 밝기","측정 단위   ·   "+Notes.unitLabel(board.notes.factor),"도면 정보 및 표시 설정","신·구 도면 비교","글꼴 관리","모형과 배치","책갈피","원본 다시 읽기","도면 색상   ·   "+Appearance.modes[Appearance.palette(board)],"레이어 골라 열기"};
         new AlertDialog.Builder(this).setTitle("더보기").setItems(actions,(d,i)->{
             switch(i){
                 case 0:exchange.pdf();break;
                 case 1:field.records();break;
                 case 2:exchange.links();break;
-                case 3:board.light=!board.light;getPreferences(0).edit().putBoolean("light",board.light).apply();board.refresh(false);break;
+                case 3:Appearance.show(this);break;
                 case 4:field.units();break;
                 case 5:details();break;
                 case 6:Revision.choose(this);break;
@@ -312,17 +327,15 @@ public final class Main extends Activity {
                 case 9:desk.pins();break;
                 case 10:reload();break;
                 case 11:colors();break;
+                case 12:LayerUi.choose(this,sheet);break;
             }
         }).setNegativeButton("닫기",null).show();
     }
     void colors(){
         new AlertDialog.Builder(this).setTitle("도면 색상")
-            .setSingleChoiceItems(new String[]{"CAD 기본색 · ACI와 원본 RGB","기존 색상 · 가독성 보정"},board.legacyColors?1:0,(d,i)->{
+            .setSingleChoiceItems(new String[]{"CAD 원색 · ACI와 원본 RGB","바로도면 · 가독성 보정","흑백"},Appearance.palette(board),(d,i)->{
                 d.dismiss();
-                if(board==null||board.legacyColors==(i==1))return;
-                board.legacyColors=i==1;
-                getPreferences(0).edit().putBoolean("legacyColors",board.legacyColors).apply();
-                board.refresh(false);
+                if(board!=null)Appearance.apply(this,board,Appearance.bg(board),i,board.style.deep,board.style.strength);
             }).setNegativeButton("닫기",null).show();
     }
     void keyboard(boolean on){
@@ -367,7 +380,8 @@ public final class Main extends Activity {
         }
         board.refresh(true);
     }
-    void layers(){
+    void layers(){layers("");}
+    void layers(String initial){
         hideSearch();
         ArrayList<Cad.Layer> src=new ArrayList<>(board.doc.layers.values());
         src.sort((a,b)->a.name.compareToIgnoreCase(b.name));
@@ -407,12 +421,18 @@ public final class Main extends Activity {
                 adapter.notifyDataSetChanged();board.refresh(true);
             }),flex(0,44));
         }
-        new AlertDialog.Builder(this).setTitle("레이어  "+src.size()).setView(content).setPositiveButton("완료",null).show();
+        if(!initial.isEmpty())filter.setText(initial);
+        new AlertDialog.Builder(this).setTitle("레이어  "+src.size()).setView(content)
+            .setNeutralButton("도형으로 찾기",(d,i)->{if(board!=null){board.pickNext=true;toast("도면에서 원하는 선이나 문자를 한 번 눌러 주세요.");}})
+            .setPositiveButton("완료",null).show();
     }
     void details(){
         Cad d=board.doc;
         String s=Pages.label(d)+"   ·   "+d.items.size()+"개 객체\n문자 "+d.texts.size()+"개   ·   레이어 "+d.layers.size()+"개\n"+d.encoding+"   ·   화면 글꼴 설정 적용\n\n";
         s+="도면 단위   ·   "+Notes.unitLabel(board.notes.factor)+(board.notes.calibrated?" (보정)":"")+"\n";
+        if(d.selected!=null)s+="선택한 레이어만 표시 중 · 나머지는 검색, 측정, PDF에서 제외됩니다. 더보기 → 레이어 골라 열기에서 전체를 다시 열 수 있어요.\n";
+        if(d.clips>0)s+="외부참조·블록 자르기  "+d.clips+"곳\n";
+        if(d.shared>0)s+="반복 경로 데이터 재사용 적용\n";
         if(!sheet.links.isEmpty())s+="외부참조   ·   "+sheet.links.size()+"개"+(sheet.incomplete()?"  /  일부 누락":"  /  연결됨")+"\n";
         s+="\n";
         if(!d.omissions.isEmpty())s+="표시하지 못한 항목\n"+TextUtils.join(", ",d.omissions)+"\n\n";

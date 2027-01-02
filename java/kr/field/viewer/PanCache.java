@@ -22,6 +22,7 @@ final class PanCache {
     private final Cad model;
     private final Cad.Box bounds;
     private final boolean light,thick,legacyColors;
+    private final Appearance style;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService pool;
     private final ThreadLocal<Plotter> brushes;
@@ -152,9 +153,10 @@ final class PanCache {
 
     PanCache(Board owner,Cad doc,Cad.Box bounds,Typeface face,float density,
              boolean light,boolean thick,double fit){
-        this.owner=owner;legacyColors=owner.legacyColors;model=doc;this.bounds=bounds;this.light=light;this.thick=thick;
-        long heap=Runtime.getRuntime().maxMemory();
-        long budget=min(72*MIB,max(20*MIB,heap/7));
+        this.owner=owner;style=owner.style;legacyColors=owner.legacyColors;model=doc;this.bounds=bounds;this.light=light;this.thick=thick;
+        Runtime memory=Runtime.getRuntime();
+        long heap=memory.maxMemory(),remaining=heap-memory.totalMemory()+memory.freeMemory();
+        long budget=max(12*MIB,min(remaining/3,min(72*MIB,max(20*MIB,heap/7))));
         double w=max(1e-8,bounds.w()),h=max(1e-8,bounds.h());
         double maxPixels=min(3700000.0,budget/16.0);
         double z=min(fit,min(3500/max(w,h),sqrt(maxPixels/(w*h))));
@@ -162,7 +164,7 @@ final class PanCache {
         whole=new Page(0,0,sw,sh,(bounds.l+bounds.r)*.5,(bounds.b+bounds.t)*.5,z);
         capacity=(int)max(8,(budget-4L*sw*sh)/COST);
         brushes=new ThreadLocal<Plotter>(){
-            @Override protected Plotter initialValue(){return new Plotter(face,density,legacyColors);}
+            @Override protected Plotter initialValue(){return new Plotter(face,density,legacyColors).appearance(style);}
         };
         pool=Executors.newFixedThreadPool(THREADS,r->{
             Thread th=new Thread(r,"BaroRaster");th.setDaemon(true);
@@ -222,7 +224,7 @@ final class PanCache {
 
     // UI frames only composite ready bitmaps. Pending work is always asynchronous.
     boolean draw(Canvas c,double cx,double cy,double zoom,int w,int h,boolean pinching){
-        c.drawColor(Plotter.background(light,legacyColors));
+        c.drawColor(style.surface(light,legacyColors));
         boolean atOverview=abs(zoom/whole.z-1)<1e-7;
         if(!pinching){
             if(atOverview){

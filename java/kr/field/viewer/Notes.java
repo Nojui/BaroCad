@@ -188,7 +188,7 @@ final class Notes {
     double minDist,nearX,nearY,queryX,queryY;
     Cad.Box clip;
     void offer(double x,double y,String kind){
-        if(clip!=null&&!clip.overlaps(x,y,x,y))return;
+        if(!Clip.accepts(clip,x,y))return;
         double dx=x-queryX,dy=y-queryY,d2=dx*dx+dy*dy;
         if(d2<minDist){minDist=d2;nearX=x;nearY=y;hint=kind;}
     }
@@ -202,10 +202,10 @@ final class Notes {
                 clip=e.crop;if(e.circle){offer(e.x,e.y,"중심");continue;}
                 if(e.path==null||e.fill)continue;
                 for(int j=0;j<e.path.length;j+=2){
-                    double x=e.path[j],y=e.path[j+1];
+                    double x=e.world(j),y=e.world(j+1);
                     if(Double.isNaN(x))continue;
                     offer(x,y,"꼭짓점");
-                    if(j>=2&&e.path.length==4)offer((x+e.path[j-2])*.5,(y+e.path[j-1])*.5,"중점");
+                    if(j>=2&&e.path.length==4)offer((x+e.world(j-2))*.5,(y+e.world(j-1))*.5,"중점");
                 }
             }
             candidates.clear();

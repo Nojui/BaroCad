@@ -34,6 +34,15 @@ final class Board extends View {
         pending=false;redraw();
     }
     Cad.Item selection;
+    Appearance style=Appearance.DEFAULT;
+    boolean pickNext,held;
+    final Path activeOutline=new Path();
+    void pick(MotionEvent e){
+        if(doc==null||!(getContext() instanceof Main)||notes==null||notes.mode!=Notes.VIEW)return;
+        Main host=(Main)getContext();if(host.board!=this)return;
+        pickNext=false;
+        LayerUi.identify(host,this,worldX(e.getX()),worldY(e.getY()),12*density/zoom);
+    }
     double cx,cy,zoom=1,home=1;
     boolean light,stroke,legacyColors,accelerated=true;
     Runnable zoomChanged;
@@ -48,13 +57,18 @@ final class Board extends View {
         taps=new GestureDetector(context,new GestureDetector.SimpleOnGestureListener(){
             @Override public boolean onDown(MotionEvent e){return true;}
             @Override public boolean onDoubleTap(MotionEvent e){moveZoom(2.3,e.getX(),e.getY());return true;}
-            @Override public boolean onSingleTapConfirmed(MotionEvent e){performClick();return true;}
+            @Override public boolean onSingleTapConfirmed(MotionEvent e){if(pickNext)pick(e);else performClick();return true;}
+            @Override public void onLongPress(MotionEvent e){
+                if(!pinching&&doc!=null&&notes!=null&&notes.mode==Notes.VIEW){
+                    held=true;performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);pick(e);
+                }
+            }
         });
     }
 
     void show(Cad d){show(d,null);}
     void show(Cad d,Notes local){
-        release();notes=local;restoreOnLayout=local!=null;doc=d;selection=null;pending=true;lastRatio=-1;
+        release();held=pickNext=false;notes=local;restoreOnLayout=local!=null;doc=d;selection=null;pending=true;lastRatio=-1;
         bounds=d==null?null:d.extents();
         if(getWidth()>0&&getHeight()>0&&d!=null)fit();
         invalidate();
@@ -119,10 +133,13 @@ final class Board extends View {
     @Override public boolean performClick(){super.performClick();return true;}
     @Override public boolean onTouchEvent(MotionEvent e){
         if(doc==null)return false;
+        if(e.getActionMasked()==MotionEvent.ACTION_DOWN)held=false;
         if(notes!=null&&notes.mode!=Notes.VIEW){
+            pickNext=false;
             if(notes.touch(this,e))return true;
         }else taps.onTouchEvent(e);
         int action=e.getActionMasked();
+        if(held&&action==MotionEvent.ACTION_MOVE)return true;
         if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
             removeCallbacks(finishPinch);drag=pinching=false;prevDist=0;invalidate();return true;
         }
@@ -141,7 +158,7 @@ final class Board extends View {
                 // new resolution for every tiny change in finger spacing.
                 pinching=true;removeCallbacks(finishPinch);postDelayed(finishPinch,90);
                 moveZoom(dist/prevDist,x,y);
-            }else invalidate();
+            }else postInvalidateOnAnimation();
         }else if(action==MotionEvent.ACTION_POINTER_UP||action==MotionEvent.ACTION_DOWN){
             removeCallbacks(finishPinch);pinching=false;invalidate();
         }
@@ -152,6 +169,28 @@ final class Board extends View {
     private void accent(Canvas canvas,int w,int h){
         Cad.Item e=selection;
         if(e==null||!e.visible())return;
+        if(e.text==null&&(e.path!=null||e.circle)){
+            overlay.setColor(0xffffbc41);overlay.setStrokeWidth(max(2,2.2f*density));
+            overlay.setStyle(Paint.Style.STROKE);activeOutline.rewind();activeOutline.setFillType(Path.FillType.EVEN_ODD);
+            if(e.circle)activeOutline.addCircle((float)((e.x-cx)*zoom+w*.5),(float)((cy-e.y)*zoom+h*.5),(float)(e.size*zoom),Path.Direction.CW);
+            else{
+                boolean begin=true;
+                for(int j=0;j<e.path.length;j+=2){
+                    if(Double.isNaN(e.path[j])){begin=true;continue;}
+                    float u=(float)((e.world(j)-cx)*zoom+w*.5),v=(float)((cy-e.world(j+1))*zoom+h*.5);
+                    if(begin)activeOutline.moveTo(u,v);else activeOutline.lineTo(u,v);
+                    begin=false;
+                }
+            }
+            if(e.crop!=null){
+                if(direct==null)direct=new Plotter(face,density,legacyColors).appearance(style);
+                direct.clip(canvas,e.crop,cx,cy,w*.5,h*.5,zoom);
+            }
+            canvas.drawPath(activeOutline,overlay);
+            if(e.fill){overlay.setColor(0x66ffbb33);overlay.setStyle(Paint.Style.FILL);canvas.drawPath(activeOutline,overlay);}
+            if(e.crop!=null)canvas.restore();
+            return;
+        }
         float x=(float)((e.l-cx)*zoom+w*.5)-6,y=(float)((cy-e.t)*zoom+h*.5)-6;
         float r=(float)((e.r-cx)*zoom+w*.5)+6,b=(float)((cy-e.b)*zoom+h*.5)+6;
         overlay.setStyle(Paint.Style.FILL);overlay.setColor(0x36ffb53d);
@@ -160,7 +199,7 @@ final class Board extends View {
         overlay.setColor(0xffffaa34);canvas.drawRect(x,y,r,b,overlay);
     }
     @Override protected void onDraw(Canvas canvas){
-        if(doc==null||empty()){canvas.drawColor(Plotter.background(light,legacyColors));return;}
+        if(doc==null||empty()){canvas.drawColor(style.surface(light,legacyColors));return;}
         if(pending)fit();
         final int w=getWidth(),h=getHeight();
         // Tiny drawings are cheaper to plot directly; dense sheets use cached pixels.
@@ -177,7 +216,7 @@ final class Board extends View {
                 canvas.drawText("도면 표시 중",w*.5f,28*density,label);
             }
         }else{
-            if(direct==null)direct=new Plotter(face,density,legacyColors);
+            if(direct==null)direct=new Plotter(face,density,legacyColors).appearance(style);
             direct.paint(canvas,doc,w,h,cx,cy,zoom,light,stroke,drag);
         }
         accent(canvas,w,h);

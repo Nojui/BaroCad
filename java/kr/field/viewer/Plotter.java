@@ -47,6 +47,13 @@ final class Plotter {
     private final Typeface baseFace;
     private final Paint wire=new Paint(Paint.ANTI_ALIAS_FLAG);
     private boolean light;
+    private Appearance style=Appearance.DEFAULT;
+    Plotter appearance(Appearance display){style=display;return this;}
+    int itemInk(Cad.Item i){
+        int raw=ink(i.color);
+        if(print||style.strength==100)return raw;
+        return style.ink(raw,i.layer.depth,style.surface(light,legacy));
+    }
     boolean print;
 
     private static final class Batch {
@@ -94,6 +101,7 @@ final class Plotter {
     }
     int pdfInk(int color){light=true;return ink(color);}
     int ink(int color){
+        if(style.mono)return light?Color.BLACK:Color.WHITE;
         if(!legacy){
             if(color==7||color==0)return light?Color.BLACK:Color.WHITE;
             return color<0?color:palette[color&255];
@@ -118,7 +126,7 @@ final class Plotter {
     void paint(Canvas canvas,Cad doc,int w,int h,double cx,double cy,double zoom,
                boolean light,boolean thick,boolean simplify){
         this.light=light;
-        if(!print)canvas.drawColor(background(light,legacy));
+        if(!print)canvas.drawColor(style.surface(light,legacy));
         final double hw=.5*w,hh=.5*h;
         final float weight=max(1,density*(thick?1.15f:.62f));
         // Extra margin keeps caps and glyphs continuous between adjacent regions.
@@ -135,12 +143,12 @@ final class Plotter {
             boolean start=true;
             for(int j=0;j<e.path.length;j+=2){
                 if(Double.isNaN(e.path[j])){path.close();start=true;continue;}
-                float x=(float)((e.path[j]-cx)*zoom+hw);
-                float y=(float)((cy-e.path[j+1])*zoom+hh);
+                float x=(float)((e.world(j)-cx)*zoom+hw);
+                float y=(float)((cy-e.world(j+1))*zoom+hh);
                 if(start){path.moveTo(x,y);start=false;}else path.lineTo(x,y);
             }
             if(e.crop!=null)clip(canvas,e.crop,cx,cy,hw,hh,zoom);
-            path.close();p.setColor(ink(e.color));canvas.drawPath(path,p);
+            path.close();p.setColor(itemInk(e));canvas.drawPath(path,p);
             if(e.crop!=null)canvas.restore();
         }
         p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(weight);
@@ -150,7 +158,7 @@ final class Plotter {
             Cad.Item e=visible.get(i);
             if(e.circle){
                 float radius=(float)(e.size*zoom);
-                p.setColor(ink(e.color));
+                p.setColor(itemInk(e));
                 if(e.crop!=null)clip(canvas,e.crop,cx,cy,hw,hh,zoom);
             canvas.drawCircle((float)((e.x-cx)*zoom+hw),(float)((cy-e.y)*zoom+hh),radius,p);
             if(e.crop!=null)canvas.restore();
@@ -158,13 +166,13 @@ final class Plotter {
             }
             double[] points=e.path;
             if(points==null||e.fill)continue;
-            int color=ink(e.color);
+            int color=itemInk(e);
             if(e.crop!=null)clip(canvas,e.crop,cx,cy,hw,hh,zoom);
             Batch q=e.crop==null?batch(color):null;
             float x=0,y=0;boolean start=true;
             for(int j=0;j<points.length;j+=2){
                 if(Double.isNaN(points[j])){start=true;continue;}
-                float u=(float)((points[j]-cx)*zoom+hw),v=(float)((cy-points[j+1])*zoom+hh);
+                float u=(float)((e.world(j)-cx)*zoom+hw),v=(float)((cy-e.world(j+1))*zoom+hh);
                 if(!start){
                     // Do not decimate sharp corners, or cross rings, at stop quality.
                     if(simplify&&abs(x-u)+abs(y-v)<.9f&&j<points.length-2&&!Double.isNaN(points[j+2]))continue;
@@ -189,7 +197,7 @@ final class Plotter {
             Object replacement=map instanceof Fonts.Faces?((Fonts.Faces)map).forItem(e.style):null;
             Shx shx=replacement instanceof Shx?(Shx)replacement:null;
             font.setTypeface(replacement instanceof Typeface?(Typeface)replacement:baseFace);
-            font.setColor(ink(e.color));
+            font.setColor(itemInk(e));
             font.setTextAlign(e.align==0?Paint.Align.LEFT:e.align==1?Paint.Align.CENTER:Paint.Align.RIGHT);
             float sc=(float)(height/54.0);
             float nativeWidth=e.fit>0?font.measureText(e.text):1;
@@ -205,9 +213,19 @@ final class Plotter {
         }
         visible.clear();
     }
-    private static void clip(Canvas c,Cad.Box b,double cx,double cy,double hw,double hh,double z){
+    private final Path mask=new Path();
+    void clip(Canvas c,Cad.Box b,double cx,double cy,double hw,double hh,double z){
         c.save();c.clipRect((float)((b.l-cx)*z+hw),(float)((cy-b.t)*z+hh),
                             (float)((b.r-cx)*z+hw),(float)((cy-b.b)*z+hh));
+        if(b instanceof Clip)for(Clip cut=(Clip)b;cut!=null;cut=cut.parent)if(!cut.rect){
+            mask.rewind();mask.setFillType(Path.FillType.EVEN_ODD);
+            double[] r=cut.ring;
+            for(int j=0;j<r.length;j+=2){
+                float x=(float)((r[j]-cx)*z+hw),y=(float)((cy-r[j+1])*z+hh);
+                if(j==0)mask.moveTo(x,y);else mask.lineTo(x,y);
+            }
+            mask.close();c.clipPath(mask);
+        }
     }
     private void discard(){
         visible.clear();

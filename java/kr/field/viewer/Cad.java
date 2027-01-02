@@ -11,7 +11,7 @@ final class Cad {
     static final int INHERIT=256;
     static final class Layer {
         final String name;
-        int color=7, count;
+        int color=7, count,depth;
         volatile boolean on=true,solo;
         boolean initial=true;
         Layer(String s){name=s;}
@@ -26,6 +26,10 @@ final class Cad {
     static final class Item extends Box {
         Layer layer; Layer[] parents;int color;
         double[] path;
+        // Translated instances share immutable coordinates in the same linear frame.
+        double offX,offY;
+        double world(int j){return path[j]+((j&1)==0?offX:offY);}
+        Template template;
         boolean fill,circle;
         String text;
         String style;
@@ -43,7 +47,24 @@ final class Cad {
         double cx(){return (l+r)*.5;}
         double cy(){return (b+t)*.5;}
     }
+    static final class Template extends Box {
+        final double a,b0,c,d;
+        final double[] xy;
+        Template(Tx tr,Item o)throws IOException{
+            a=tr.a;b0=tr.b;c=tr.c;d=tr.d;
+            boolean same=a==1&&b0==0&&c==0&&d==1;
+            xy=same?o.path:new double[o.path.length];
+            for(int i=0;i<xy.length;i+=2){
+                double x=o.path[i],y=o.path[i+1];
+                if(!same){xy[i]=a*x+c*y;xy[i+1]=b0*x+d*y;}
+                if(!Double.isNaN(x))add(xy[i],xy[i+1]);
+            }
+        }
+        boolean fits(Tx tr){return a==tr.a&&b0==tr.b&&c==tr.c&&d==tr.d;}
+    }
     static final class Ref {
+        String handle,ext;
+        double[] window;
         String name; int cols,rows;
         double sx,sy,dx,dy;
     }
@@ -62,7 +83,26 @@ final class Cad {
     double baseX,baseY;
     boolean hasBase;
     String headerKey="";
-    long vertices,visits;
+    long vertices,visits,storedPoints,shared,clipValues,clipWork;
+    int clips;
+    Set<String> selected;
+    Clip.Reader filters=new Clip.Reader();
+    // Cap both index entries and path storage against the current heap.
+    static final class Limit extends IOException {
+        List<String> choices;
+        Limit(){super("기기의 도면 표시 한도에 도달했어요. 필요한 레이어를 골라 주세요.");}
+    }
+    final long budget=min(340L<<20,Runtime.getRuntime().maxMemory()*55/100);
+    void guard(long pts)throws Limit{
+        if(items.size()>=1400000||vertices+pts>48000000L
+                ||(items.size()+1L)*232L+storedPoints*16L>budget)throw new Limit();
+        vertices+=pts;
+    }
+    void checkMemory()throws Limit{
+        Runtime mem=Runtime.getRuntime();
+        if(mem.maxMemory()-mem.totalMemory()+mem.freeMemory()<min(40L<<20,mem.maxMemory()/7))throw new Limit();
+    }
+    void setSelection(Set<String> names){selected=names==null?null:new HashSet<>(names);}
     String encoding;
     java.util.function.ToDoubleFunction<String> widthOf;
     Index index;
@@ -81,11 +121,15 @@ final class Cad {
     static final class Index extends Box {
         final Item[] a;final int from,to;
         Index first,second;
+        double largest;
         static final Comparator<Item> X=(u,v)->Double.compare(u.cx(),v.cx());
         static final Comparator<Item> Y=(u,v)->Double.compare(u.cy(),v.cy());
         Index(Item[] data,int start,int end) {
             a=data;from=start;to=end;
-            for(int i=start;i<end;i++)add(a[i]);
+            for(int i=start;i<end;i++){
+                Item e=a[i];add(e);
+                largest=max(largest,max(e.w(),e.h()));
+            }
             if(end-start>56){
                 Arrays.sort(a,start,end,w()>h()?X:Y);
                 int m=(start+end)>>>1;
@@ -93,7 +137,7 @@ final class Cad {
             }
         }
         void query(ArrayList<Item> found,double x,double y,double xx,double yy,double tiny){
-            if(!overlaps(x,y,xx,yy))return;
+            if(largest<=tiny||!overlaps(x,y,xx,yy))return;
             if(first!=null){
                 first.query(found,x,y,xx,yy,tiny);second.query(found,x,y,xx,yy,tiny);
             }else for(int i=from;i<to;i++){
@@ -118,11 +162,16 @@ final class Cad {
         }
     }
     void expand(Block block,Tx tr,Layer inherited,Layer[] chain,int byBlock,Set<Block> stack) throws IOException {
+        expand(block,tr,inherited,chain,byBlock,stack,null);
+    }
+    void expand(Block block,Tx tr,Layer inherited,Layer[] chain,int byBlock,Set<Block> stack,Clip clip) throws IOException {
         if(stack.size()>36||!stack.add(block)){omissions.add("순환 블록");return;}
         for(Item o:block.a){
             if((visits&1023)==0&&Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-            if(++visits>1400000||items.size()>=600000)throw heavy();
+            if((visits&8191)==0)checkMemory();
+            if(++visits>12000000L)throw new Limit();
             Layer z=inherited!=null&&o.layer.name.equals("0")?inherited:o.layer;
+            if(selected!=null&&o.ref==null&&!selected.contains(z.name))continue;
             int col=o.color==INHERIT?z.color:o.color==0?byBlock:o.color;
             if(o.ref!=null) {
                 Ref f=o.ref;Block sub=blocks.get(f.name);
@@ -132,13 +181,19 @@ final class Cad {
                 }
                 Layer[] next=chain==null?new Layer[]{z}:Arrays.copyOf(chain,chain.length+1);
                 next[next.length-1]=z;
-                if((long)f.rows*f.cols>60000||(visits+=(long)f.rows*f.cols)>1400000)throw heavy();
-                for(int j=0;j<f.rows;j++)for(int i=0;i<f.cols;i++)
-                    expand(sub,tr.child(o,sub,i,j),z,next,col,stack);
+                if((long)f.rows*f.cols>250000||(visits+=(long)f.rows*f.cols)>12000000)throw new Limit();
+                for(int j=0;j<f.rows;j++)for(int i=0;i<f.cols;i++){
+                    Tx child=tr.child(o,sub,i,j);Clip cut=clip;
+                    if(f.window!=null){
+                        if((clipValues+=f.window.length)>4000000L)throw new Limit();
+                        clips++;cut=Clip.place(f.window,child,clip);if(!cut.valid())continue;
+                    }
+                    expand(sub,child,z,next,col,stack,cut);
+                }
                 continue;
             }
             Item v=tr==ID?o:new Item();
-            v.layer=z;v.color=col;v.parents=chain;
+            v.layer=z;v.color=col;v.parents=chain==null?o.parents:chain;
             if(o.text!=null) {
                 double cs=cos(o.angle),sn=sin(o.angle);
                 double ux=tr.a*cs+tr.c*sn, uy=tr.b*cs+tr.d*sn;
@@ -167,25 +222,41 @@ final class Cad {
                 if(abs(r1-r2)<=1e-10*r1&&abs(a*c+b*d)<=1e-10*r1*r2){
                     v.circle=true;v.x=x;v.y=y;v.size=r1;
                     v.add(x-r1,y-r1);v.add(x+r1,y+r1);
-                    vertices++;
+
                 }else{
                     Points pts=new Points();pts.arc(x,y,a,b,c,d,0,PI*2);
                     v.path=pts.done();v.circle=false;
-                    if((vertices+=v.path.length/2)>5500000)throw heavy();
+                    storedPoints+=v.path.length/2;
                     for(int j=0;j<v.path.length;j+=2)v.add(v.path[j],v.path[j+1]);
                 }
             }else if(o.path!=null){
-                if((vertices+=o.path.length/2)>5500000)throw heavy();
                 v.fill=o.fill;
-                if(v!=o)v.path=new double[o.path.length];
-                for(int i=0;i<o.path.length;i+=2){
-                    double u=o.path[i],w=o.path[i+1];
-                    if(Double.isNaN(u)){v.path[i]=v.path[i+1]=Double.NaN;continue;}
-                    double x=tr.u(u,w),y=tr.v(u,w);
-                    v.path[i]=x;v.path[i+1]=y;v.add(x,y);
+                if(v==o){
+                    storedPoints+=v.path.length/2;
+                    for(int k=0;k<v.path.length;k+=2)if(!Double.isNaN(v.path[k]))v.add(v.path[k],v.path[k+1]);
+                }else{
+                    Template tpl=o.template;
+                    if(tpl==null||!tpl.fits(tr)){
+                        tpl=new Template(tr,o);
+                        if(o.template==null)o.template=tpl;
+                        storedPoints+=tpl.xy.length/2;
+                    }else shared++;
+                    v.path=tpl.xy;
+                    v.offX=tr.u(o.offX,o.offY);v.offY=tr.v(o.offX,o.offY);
+                    v.l=tpl.l+v.offX;v.r=tpl.r+v.offX;v.b=tpl.b+v.offY;v.t=tpl.t+v.offY;
                 }
             }
             if(v.l<=v.r&&v.b<=v.t&&max(max(abs(v.l),abs(v.b)),max(abs(v.r),abs(v.t)))<1e17){
+                Clip active=clip;
+                if(o.crop!=null&&tr!=ID){
+                    active=Clip.project(o.crop,tr,clip);
+                    if(!active.valid())continue;
+                }
+                if(active!=null){
+                    for(Clip q=active;q!=null;q=q.parent)if(!q.rect&&(clipWork+=q.ring.length)>160000000L)throw new Limit();
+                    if(!active.apply(v))continue;
+                }
+                guard(v.path==null?1:v.path.length/2);
                 items.add(v);z.count++;
                 if(v.text!=null)texts.add(v);
             }
@@ -317,40 +388,6 @@ final class Cad {
         }
         if(closed&&p.n-start>=4)p.extend(p.pts[start],p.pts[start+1],last);
     }
-    void hatch(Record r,Item o)throws IOException{
-        Points p=new Points();
-        boolean solid=r.integer(70,0)==1||r.str(2,"").equalsIgnoreCase("SOLID");
-        for(int i=0;i<r.n;i++)if(r.tags[i]==92){
-            int e=i+1;
-            while(e<r.n&&r.tags[e]!=92&&r.tags[e]!=97&&r.tags[e]!=75)e++;
-            if(p.n>0)p.add(Double.NaN,Double.NaN);
-            if((((int)r.num(i,0))&2)!=0)vertices(r,i+1,e,10,true,p);
-            else{
-                int start=p.n;
-                for(int j=i+1;j<e;j++)if(r.tags[j]==72){
-                    int kind=(int)r.num(j,0);
-                    double x=0,y=0,a=0,b=0,rad=0,f=0,t=0;int ccw=1;
-                    for(int k=j+1;k<e&&r.tags[k]!=72;k++){
-                        double v=r.num(k,0);
-                        switch(r.tags[k]){
-                            case 10:x=v;break;case 20:y=v;break;case 11:a=v;break;
-                            case 21:b=v;break;case 40:rad=v;break;case 50:f=toRadians(v);break;
-                            case 51:t=toRadians(v);break;case 73:ccw=(int)v;break;
-                        }
-                    }
-                    if(kind==1){p.add(x,y);p.add(a,b);}
-                    else if(kind==2){
-                        if(t<=f)t+=2*PI;
-                        p.arc(x,y,rad,0,0,rad,ccw==1?f:t,ccw==1?t-f:f-t);
-                    }else {solid=false;omissions.add("일부 해치 경계");}
-                }
-                if(p.n>start)p.add(p.pts[start],p.pts[start+1]);
-            }
-            i=e-1;
-        }
-        if(!solid)approximated++;
-        o.fill=solid;o.path=p.done();
-    }
     void label(Record r,Block target,boolean multi,boolean attrib)throws IOException{
         int mode=r.integer(72,0),vert=r.integer(attrib?74:73,0);
         int attach=max(0,min(8,r.integer(71,1)-1));
@@ -399,6 +436,7 @@ final class Cad {
             styles.put(key(unescape(r.str(2,"STANDARD"))),file+(big.isEmpty()?"":" + "+big));return;
         }
         if(section.equals("TABLES")&&type.equals("BLOCK_RECORD")){pages.register(r);return;}
+        if(section.equals("OBJECTS")&&(type.equals("DICTIONARY")||type.equals("SPATIAL_FILTER"))){filters.object(r);return;}
         if(section.equals("OBJECTS")&&type.equals("LAYOUT")){pages.name(r);return;}
         if(section.equals("TABLES")&&type.equals("LAYER")){
             pages.layerHandles.put(key(r.str(5,"")),key(unescape(r.str(2,"0"))));
@@ -472,9 +510,10 @@ final class Cad {
                 if(o.fill&&r.at(13)>=0)p.add(r.d(13),r.d(23));
                 p.add(r.d(12),r.d(22));if(!o.fill&&r.at(13)>=0)p.add(r.d(13),r.d(23));
                 p.add(x,y);o.path=p.done();break;
-            case "HATCH":hatch(r,o);break;
+            case "MLINE":Boundary.multi(this,r,o);mirror=false;break;
+            case "HATCH":Boundary.hatch(this,r,o);break;
             case "INSERT":case "MINSERT":case "DIMENSION":
-                Ref ref=new Ref();o.ref=ref;ref.name=key(unescape(r.str(2,"")));
+                Ref ref=new Ref();o.ref=ref;filters.link(ref,r);ref.name=key(unescape(r.str(2,"")));
                 if(type.equals("DIMENSION")){
                     ref.sx=ref.sy=1;ref.cols=ref.rows=1;
                     if(ref.name.isEmpty()){omissions.add("일부 치수");return;}
@@ -497,7 +536,7 @@ final class Cad {
     static void copyShape(Item a,Item b){
         b.text=a.text;b.style=a.style;b.x=a.x;b.y=a.y;b.angle=a.angle;b.fit=a.fit;b.size=a.size;
         b.ratio=a.ratio;b.align=a.align;b.vertical=a.vertical;b.path=a.path;b.fill=a.fill;b.circle=a.circle;
-        b.color=a.color;b.crop=a.crop;b.layer=a.layer;b.parents=a.parents;
+        b.offX=a.offX;b.offY=a.offY;b.color=a.color;b.crop=a.crop;b.layer=a.layer;b.parents=a.parents;
     }
     // Only visit external definitions actually used by the 2D model.
     LinkedHashMap<String,Block> usedRefs(){
@@ -529,7 +568,7 @@ final class Cad {
             if(z==null){
                 z=layer(label);z.color=src.color;z.on=src.on;z.initial=src.initial;
             }
-            map.put(src,z);
+            z.depth=src.depth+1;map.put(src,z);
         }
         if(child.hasBase){dest.x=child.baseX;dest.y=child.baseY;}
         dest.a=child.root.a;dest.external=false;
@@ -576,17 +615,31 @@ final class Cad {
                     if(r.type.equals("EOF"))break;
                 }else if(doc.section.equals("HEADER")||("SECTION".equals(r.type)&&r.str(2,"").equalsIgnoreCase("HEADER")))doc.header(tag,value);
                 else if(tag!=999&&r.type!=null&&(doc.section.equals("ENTITIES")||doc.section.equals("BLOCKS")||
-                        r.type.equals("SECTION")||r.type.equals("LAYER")||r.type.equals("STYLE")||r.type.equals("LAYOUT")||r.type.equals("BLOCK_RECORD")))r.put(tag,value);
+                        r.type.equals("DICTIONARY")||r.type.equals("SPATIAL_FILTER")||r.type.equals("SECTION")||r.type.equals("LAYER")||r.type.equals("STYLE")||r.type.equals("LAYOUT")||r.type.equals("BLOCK_RECORD")))r.put(tag,value);
             }
             if(r.type!=null&&!r.type.equals("EOF"))doc.consume(r);
         }
+        doc.filters.finish(doc);doc.filters=null;
         return doc;
     }
     Cad finish(java.util.function.ToDoubleFunction<String> metrics)throws IOException{
         Cad doc=this;doc.widthOf=metrics;
-        doc.expand(doc.root,ID,null,null,7,new HashSet<Block>());
-        doc.pages.prepare(doc,metrics);
+        try{
+            doc.expand(doc.root,ID,null,null,7,new HashSet<Block>());
+            doc.root=null;doc.current=null;
+            doc.pages.prepare(doc,metrics);
+            doc.checkMemory();
+        }catch(Limit ex){
+            TreeSet<String> names=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            for(Layer l:layers.values())names.add(l.name);
+            ex.choices=new ArrayList<>(names);throw ex;
+        }
         doc.blocks.clear();doc.root=doc.current=null;doc.widthOf=null;
+        if(doc.items.isEmpty()&&doc.pages.layouts.isEmpty()&&selected!=null){
+            Limit ex=new Limit();ex.choices=new ArrayList<>();
+            for(Layer l:layers.values())ex.choices.add(l.name);
+            throw ex;
+        }
         if(doc.items.isEmpty()&&doc.xrefs.isEmpty()&&doc.pages.layouts.isEmpty())throw new IOException(doc.paper>0?"표시할 수 있는 모형 또는 배치를 찾지 못했어요.":"표시할 수 있는 모형 공간 객체를 찾지 못했어요.");
         doc.index=new Index(doc.items.toArray(new Item[0]),0,doc.items.size());
         if(doc.items.isEmpty()){doc.index.add(-1,-1);doc.index.add(1,1);}

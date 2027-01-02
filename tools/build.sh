@@ -17,8 +17,8 @@ printf 'commit=%s\n' "$commit" >out/assets/release.properties
 cp AndroidManifest.xml out/AndroidManifest.xml
 preview=()
 if [[ -z "$commit" ]]; then
-  preview=(--rename-manifest-package kr.barocad.viewer.preview)
-  sed -i 's/android:label="바로도면"/android:label="바로도면 시험판"/' out/AndroidManifest.xml
+  preview=(--rename-manifest-package kr.barocad.viewer.preview.v220)
+  sed -i 's/android:label="바로도면"/android:label="바로도면 2.2 시험판"/' out/AndroidManifest.xml
 fi
 "$BT/aapt2" compile --dir res -o out/res.zip
 "$BT/aapt2" link -o out/base.apk -I "$AJ" --manifest out/AndroidManifest.xml --java out/generated -A out/assets "${preview[@]}" out/res.zip

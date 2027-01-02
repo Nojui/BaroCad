@@ -167,6 +167,9 @@ final class Sources {
         return open(uri,demo,folder,null);
     }
     Sheet open(Uri uri,boolean demo,Directory folder,Uri hint)throws Exception{
+        return open(uri,demo,folder,hint,null);
+    }
+    Sheet open(Uri uri,boolean demo,Directory folder,Uri hint,Set<String> selected)throws Exception{
         sheet.uri=uri;sheet.dwgDemo=demo;sheet.folder=folder;
         Cad root=read(uri,true);
         if(uri!=null){
@@ -174,7 +177,7 @@ final class Sources {
             if(!root.usedRefs().isEmpty())prepareFolders(uri,hint);
             resolve(root,uri,"",0);
         }
-        status.accept("화면 구성 중");sheet.model=sheet.doc=Plotter.finish(root,face);
+        root.setSelection(selected);status.accept("화면 구성 중");sheet.model=sheet.doc=Plotter.finish(root,face);
         if(sheet.model.items.isEmpty()&&!sheet.model.pages.layouts.isEmpty())sheet.doc=sheet.model.pages.layouts.values().iterator().next();
         return sheet;
     }

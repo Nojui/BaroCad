@@ -16,8 +16,10 @@ final class Export {
     final ArrayList<Notes.Mark> marks=new ArrayList<>();
     final double cx,cy,spanX,spanY,units;
     final int paperW,paperH;
-    final boolean thick,whole;
+    final boolean thick,whole,legacy;
+    final Appearance style;
     Export(Board b,Typeface face,boolean whole,boolean include,boolean a3){
+        legacy=b.legacyColors;style=b.style;
         assets=b.getContext().getAssets();this.face=face;doc=b.doc;thick=b.stroke;this.whole=whole;
         Notes n=b.notes;units=n==null?0:n.factor;
         if(include&&n!=null)marks.addAll(n.saved);
@@ -69,7 +71,7 @@ final class Export {
     final class Writer{
         final Counter dst;
         final long[] starts=new long[12];
-        final Plotter palette=new Plotter(face,1,true);
+        final Plotter palette=new Plotter(face,1,legacy).appearance(style);
         final double z=min((paperW-48)/spanX,(paperH-48)/spanY);
         final byte[] map;
         final BitSet used=new BitSet(65536);
@@ -139,11 +141,12 @@ final class Export {
         void color(int value,boolean fill)throws IOException{
             page.write(num(Color.red(value)/255.)+" "+num(Color.green(value)/255.)+" "+num(Color.blue(value)/255.)+(fill?" rg\n":" RG\n"));
         }
-        void path(double[] pts,int n)throws IOException{
+        void path(double[] pts,int n)throws IOException{path(pts,n,0,0);}
+        void path(double[] pts,int n,double dx,double dy)throws IOException{
             boolean start=true;
             for(int k=0;k<n;k+=2){
                 if(Double.isNaN(pts[k])){start=true;continue;}
-                page.write(pt(x(pts[k]),y(pts[k+1]))+(start?"m\n":"l\n"));start=false;
+                page.write(pt(x(pts[k]+dx),y(pts[k+1]+dy))+(start?"m\n":"l\n"));start=false;
             }
         }
         void circle(double a,double b,double r)throws IOException{
@@ -215,10 +218,13 @@ final class Export {
                     if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
                     if(first||prev!=e.color){color(palette.pdfInk(e.color),pass!=1);prev=e.color;first=false;}
                     if(e.crop!=null)page.write("q "+pt(x(e.crop.l),y(e.crop.b))+pt(e.crop.w()*z,e.crop.h()*z)+"re W n\n");
+                    if(e.crop instanceof Clip)for(Clip cut=(Clip)e.crop;cut!=null;cut=cut.parent)if(!cut.rect){
+                        path(cut.ring,cut.ring.length);page.write("h W* n\n");
+                    }
                     if(e.text!=null){
                         text(encode(e.text),x(e.x),y(e.y),e.size*z*64/54,e.ratio,e.fit*z,e.angle,e.align,e.vertical);
                     }else if(e.circle){circle(x(e.x),y(e.y),e.size*z);page.write("S\n");}
-                    else if(e.path!=null){path(e.path,e.path.length);page.write(e.fill?"f*\n":"S\n");}
+                    else if(e.path!=null){path(e.path,e.path.length,e.offX,e.offY);page.write(e.fill?"f*\n":"S\n");}
                     if(e.crop!=null)page.write("Q\n");
                 }
             }

@@ -81,8 +81,8 @@ final class Exchange {
         include.setChecked(a.board.notes.visible&&!a.board.notes.saved.isEmpty());
         include.setEnabled(!a.board.notes.saved.isEmpty());
         box.addView(area,a.lp(M,51));box.addView(paper,a.lp(M,51));box.addView(include,a.lp(M,54));
-        boolean warning=a.sheet!=null&&a.sheet.incomplete()||a.board.doc.warning!=0||!a.board.doc.omissions.isEmpty();
-        box.addView(a.txt("켜진 레이어만 흰 배경에 한 페이지로 저장해요. 용지에 맞춰 크기가 바뀌므로 출력 축척은 고정되지 않아요. PDF 글꼴은 나눔고딕으로 통일해요."+
+        boolean warning=a.board.doc.selected!=null||a.sheet!=null&&a.sheet.incomplete()||a.board.doc.warning!=0||!a.board.doc.omissions.isEmpty();
+        box.addView(a.txt("불러온 레이어 중 켜진 것만 흰 배경에 저장해요. 외부참조 밝기는 원래 농도로 출력해요. 용지에 맞춰 크기가 바뀌므로 출력 축척은 고정되지 않아요. PDF 글꼴은 나눔고딕으로 통일해요."+
                 (warning?"\n일부 객체나 참조가 누락될 수 있어요.":""),13,warning?AMBER:SUB,false),a.lp(M,W));
         new AlertDialog.Builder(a).setTitle("PDF 내보내기").setView(box).setNegativeButton("취소",null)
             .setPositiveButton("저장 위치",(d,w)->{
